@@ -30,6 +30,8 @@ import 'package:xprs_core/src/profile/profile_service.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
+import 'package:xprs_core/src/services/xprs/xprs_station_api.dart';
+import 'package:xprs_core/src/services/xprs/xprs_station_facts.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/station/rns_gateway_io.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
@@ -269,6 +271,32 @@ Future<void> _run(
   }
 
   final done = Completer<void>();
+  // The owner's station API (firmware docs/station-api.md): what only the
+  // server knows of itself, beside the addresses and disk the core reads.
+  // A restart stops cleanly and exits non-zero, so the service manager
+  // (Restart=on-failure) starts it again.
+  var restarting = false;
+  final reached = reach;
+  XprsStationApi.instance
+    ..netExtras = (() async {
+      final urls = reached?.urls ?? const <String>[];
+      return [
+        ...await xprsWifiItems(),
+        xprsZdItem('port', ['web', config.httpPort]),
+        // HTTPS is served only with a public name (its certificate).
+        if (urls.any((u) => u.startsWith('https:')))
+          xprsZdItem('port', ['https', config.httpsPort]),
+        xprsZdItem('port', ['rns', config.rnsPort]),
+        if (reached?.publicIPv4 != null)
+          xprsZdItem('pub', [reached!.publicIPv4!, config.httpPort]),
+        for (final u in urls) xprsZdItem('name', [Uri.tryParse(u)?.host ?? u]),
+      ];
+    })
+    ..restart = () {
+      LogService.instance.add('server: restarting, as its owner asked');
+      restarting = true;
+      if (!done.isCompleted) done.complete();
+    };
   for (final sig in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
     sig.watch().listen((_) {
       if (!done.isCompleted) done.complete();
@@ -283,7 +311,7 @@ Future<void> _run(
   await web.stop();
   await station.stop();
   await log?.close();
-  exit(0);
+  exit(restarting ? 75 : 0);
 }
 
 /// Runs this same program again with HOME=[home]; returns its exit code.
