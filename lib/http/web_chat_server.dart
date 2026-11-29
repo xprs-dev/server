@@ -198,6 +198,22 @@ class WebChatServer implements AcmeWebServer {
       return true;
     }
     if (req.method != 'GET' && req.method != 'HEAD') return false;
+    // A world map this station borrows from another (WebChatApi.borrowMaps).
+    if (api.isBorrowed(ref)) {
+      final r = await api.borrowedPart(ref, req.headers.value(HttpHeaders.rangeHeader));
+      if (r.bytes == null) {
+        await _json(res, r);
+        return true;
+      }
+      res.statusCode = r.status;
+      res.headers.set(HttpHeaders.contentTypeHeader, r.contentType!);
+      res.headers.set('Access-Control-Allow-Origin', '*');
+      r.headers.forEach(res.headers.set);
+      res.contentLength = r.bytes!.length;
+      if (req.method != 'HEAD') res.add(r.bytes!);
+      await res.close();
+      return true;
+    }
     final f = api.openFile(ref, session: req.uri.queryParameters['session']);
     if (f.reply != null) {
       await _json(res, f.reply!);
