@@ -10,8 +10,13 @@ OUT="$(mktemp -d)"
 python3 "$WEB/tool/build.py" --out "$OUT"
 mkdir -p "$HERE/web"
 cp "$OUT/chat_page.html" "$HERE/web/chat_page.html"
+# The map's libraries, which the page asks this server for (/lib/<name>).
+rm -f "$HERE"/web/lib/*
+mkdir -p "$HERE/web/lib"
+cp "$OUT"/lib/* "$HERE/web/lib/"
 rm -rf "$OUT"
-# The compiled server carries the page inside itself (no file beside the binary).
+# The compiled server carries the page and its libraries inside itself (no
+# file beside the binary).
 # dart may be off PATH (build queues, services): fall back to the Flutter SDK's.
 DART="$(command -v dart || echo "$HOME/flutter/bin/dart")"
 [ -x "$DART" ] || { echo "dart not found (put it on PATH)" >&2; exit 1; }

@@ -33,3 +33,11 @@ the core; `../core/docs/reusable.md` lists it.
 clients of the node (spec/API-HTTP.md, "A gateway"). Control frames `hello`
 and `resolve`; per-client limits. `tool/gateway_probe.dart` (Dart) and
 `tool/gateway_browser_check.py` (headless Chromium with rns.js) exercise it.
+
+## The page's libraries in the binary (2026-11-29)
+
+`tool/embed_page.dart` embeds `web/lib/*` next to the page: `embeddedLibs()`
+gives name -> gzipped bytes, and `WebChatServer(libs:)` answers
+`/lib/<name>` with them (gzip or plain, a day's cache). The app's
+`ShareAppService._serveLib` is the same shape over its assets. A further
+static file the page needs goes the same way, never to a CDN.

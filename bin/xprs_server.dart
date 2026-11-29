@@ -171,6 +171,7 @@ Future<void> _run(
   // (tool/sync_web_chat.sh). There is no option to serve another: every
   // station serves the same page (test/web_page_test.dart).
   final Uint8List pageBytes = embeddedPage();
+  final libs = embeddedLibs();
 
   final station = Station(
     StationConfig(
@@ -191,7 +192,7 @@ Future<void> _run(
   // (portal/docs/plan-browser-reticulum.md).
   serveWebChatOverRns(api);
   final gateway = RnsGateway(api: api, station: () => station.callsign);
-  final web = WebChatServer(api: api, page: pageBytes)..gateway = gateway;
+  final web = WebChatServer(api: api, page: pageBytes, libs: libs)..gateway = gateway;
   var address = config.httpAddress;
   try {
     await web.start(port: config.httpPort, address: address);
@@ -261,7 +262,7 @@ Future<void> _run(
         email: config.acmeEmail,
       ),
       http: web,
-      newServer: () => WebChatServer(api: api, page: pageBytes)..gateway = gateway,
+      newServer: () => WebChatServer(api: api, page: pageBytes, libs: libs)..gateway = gateway,
       log: LogService.instance.add,
       // The address goes in the station's signed decoration (XPRS.md 6.3.2
       // url:), so apps find the web chat by callsign. https:// whenever the

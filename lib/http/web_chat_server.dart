@@ -1,6 +1,7 @@
 /*
- * The web chat over HTTP: the page from xprs-dev/portal at `/`, and the
- * core's WebChatApi at `/api/...`. The socket half only; every rule about what
+ * The web chat over HTTP: the page from xprs-dev/portal at `/`, the map's
+ * libraries it loads at `/lib/<name>` (so the page needs no internet), and
+ * the core's WebChatApi at `/api/...`. The socket half only; every rule about what
  * a visitor may read or post lives in WebChatApi (core), which the app's share
  * server uses too.
  *
@@ -21,15 +22,21 @@ import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bench_status.dart';
 
 class WebChatServer implements AcmeWebServer {
-  WebChatServer({required this.api, required Uint8List page})
-      : _html = page,
-        _gz = Uint8List.fromList(gzip.encode(page));
+  WebChatServer({
+    required this.api,
+    required Uint8List page,
+    Map<String, Uint8List> libs = const {},
+  })  : _html = page,
+        _gz = Uint8List.fromList(gzip.encode(page)),
+        _libs = libs;
 
   final WebChatApi api;
   /// The Reticulum gateway at /rns, when this server is one.
   RnsGateway? gateway;
   final Uint8List _html;
   final Uint8List _gz;
+  /// The page's libraries by name, gzipped (embeddedLibs).
+  final Map<String, Uint8List> _libs;
   HttpServer? _server;
 
   /// Largest body a visitor may post: a signed wire is well under this.
@@ -110,6 +117,8 @@ class WebChatServer implements AcmeWebServer {
             status: HttpStatus.movedPermanently);
       } else if (read && (path == '/' || path == '/index.html')) {
         await _page(req);
+      } else if (read && path.startsWith('/lib/')) {
+        await _lib(req, path.substring(5));
       } else if (path.startsWith('/api/')) {
         await _api(req);
       } else {
@@ -133,6 +142,31 @@ class WebChatServer implements AcmeWebServer {
       ..contentType = ContentType('text', 'html', charset: 'utf-8')
       ..contentLength = body.length
       ..set(HttpHeaders.cacheControlHeader, 'no-cache');
+    if (takesGzip) res.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+    if (req.method != 'HEAD') res.add(body);
+    await res.close();
+  }
+
+  /// One of the page's libraries (portal page/lib/, pinned): the same bytes
+  /// for every visitor, so a browser keeps it a day.
+  Future<void> _lib(HttpRequest req, String name) async {
+    final res = req.response;
+    final gz = _libs[name];
+    if (gz == null) {
+      res.statusCode = HttpStatus.notFound;
+      await res.close();
+      return;
+    }
+    final takesGzip = (req.headers.value(HttpHeaders.acceptEncodingHeader) ?? '')
+        .toLowerCase()
+        .contains('gzip');
+    final body = takesGzip ? gz : Uint8List.fromList(gzip.decode(gz));
+    res.headers
+      ..contentType = name.endsWith('.css')
+          ? ContentType('text', 'css', charset: 'utf-8')
+          : ContentType('text', 'javascript', charset: 'utf-8')
+      ..contentLength = body.length
+      ..set(HttpHeaders.cacheControlHeader, 'public, max-age=86400');
     if (takesGzip) res.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
     if (req.method != 'HEAD') res.add(body);
     await res.close();
