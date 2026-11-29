@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
-import 'package:xprs_server/http/web_chat_server.dart';
+import 'package:xprs_core/src/services/station/station_web_server_io.dart';
 import 'package:xprs_server/web/embedded_page.dart';
 
 void main() {
@@ -53,7 +53,7 @@ void main() {
       appPath: () => null,
     );
     final libs = embeddedLibs();
-    final srv = WebChatServer(api: api, page: Uint8List(0), libs: libs);
+    final srv = StationWebServer(api: api, page: Uint8List(0), libs: libs);
     await srv.start(port: 0, address: '127.0.0.1');
     final http = HttpClient()..autoUncompress = false;
     try {

@@ -21,7 +21,6 @@ import 'dart:typed_data';
 import 'package:reticulum/reticulum.dart' show NostrCrypto;
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/names/desec_dns_io.dart';
-import 'package:xprs_core/src/services/names/names_client_io.dart';
 import 'package:xprs_core/src/services/names/names_keeper.dart';
 import 'package:xprs_core/src/services/names/xprs_port_probe_io.dart';
 import 'package:xprs_core/src/services/preferences_service.dart';
@@ -32,16 +31,15 @@ import 'package:xprs_core/src/profile/storage_paths.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
-import 'package:xprs_core/src/services/web_chat_rns.dart';
-import 'package:xprs_server/http/rns_gateway.dart';
-import 'package:xprs_core/src/services/xprs/xprs_publisher.dart';
+import 'package:xprs_core/src/services/station/rns_gateway_io.dart';
+import 'package:xprs_core/src/services/station/station_host.dart';
+import 'package:xprs_core/src/services/station/station_reach_io.dart';
 import 'package:xprs_server/autostart/autostart.dart';
 import 'package:xprs_server/cli/cli.dart';
 import 'package:xprs_server/config/server_config.dart';
 import 'package:xprs_server/host/file_key_value_store.dart';
 import 'package:xprs_server/host/zx_names_store.dart';
-import 'package:xprs_server/http/web_chat_server.dart';
-import 'package:xprs_core/src/connections/internet/public_name/public_name.dart';
+import 'package:xprs_core/src/services/station/station_web_server_io.dart';
 import 'package:xprs_server/autostart/systemd.dart';
 import 'package:xprs_server/station.dart';
 import 'package:xprs_server/update/updater.dart';
@@ -188,19 +186,17 @@ Future<void> _run(
   await station.start();
 
   final api = station.webChatApi();
-  // The visitor API over Reticulum links, and the gateway browsers reach it by
+  // The visitor API over Reticulum links, as a phone answers it
+  // (StationHost.serve); a server is claimed by its operator from a phone in
+  // the room, never by itself. And the gateway browsers reach it by
   // (portal/docs/plan-browser-reticulum.md).
-  serveWebChatOverRns(api);
+  await StationHost.instance.serve(true, claim: false);
   final gateway = RnsGateway(api: api, station: () => station.callsign);
-  final web = WebChatServer(api: api, page: pageBytes, libs: libs)..gateway = gateway;
+  final web = StationWebServer(api: api, page: pageBytes, libs: libs)..gateway = gateway;
   var address = config.httpAddress;
-  try {
-    await web.start(port: config.httpPort, address: address);
-  } on SocketException catch (e) {
-    // "::" on a machine with IPv6 switched off: IPv4 only.
-    if (address != '::') rethrow;
-    LogService.instance.add('web chat: no IPv6 ($e); IPv4 only');
-    address = '0.0.0.0';
+  if (address == '::') {
+    address = await web.startAnywhere(port: config.httpPort);
+  } else {
     await web.start(port: config.httpPort, address: address);
   }
 
@@ -247,99 +243,29 @@ Future<void> _run(
     }
   }
 
-  PublicName? publicName;
+  // How the internet reaches this station directly: its name, the router,
+  // the certificate (core StationReach, which a phone runs too).
+  StationReach? reach;
   if (config.publicName) {
-    publicName = PublicName(
-      options: PublicNameOptions(
-        dir: '$home/.local/share/xprs/tls',
-        httpPort: config.httpPort,
-        // The Reticulum node (XPRS.md 13.4) is asked for with the web ports.
-        extraPorts: [config.rnsPort],
-        httpsPort: config.httpsPort,
-        address: address,
-        upnp: config.upnp,
-        staging: config.acmeStaging,
-        email: config.acmeEmail,
-      ),
-      http: web,
-      newServer: () => WebChatServer(api: api, page: pageBytes, libs: libs)..gateway = gateway,
-      log: LogService.instance.add,
-      // The address goes in the station's signed decoration (XPRS.md 6.3.2
-      // url:), so apps find the web chat by callsign. https:// whenever the
-      // internet reaches port 443, http:// only when it reaches just 80.
-      onUrl: XprsPublisher.instance.setPublicUrl,
+    final r = reach = StationReach(
+      api: api,
+      web: web,
+      newServer: () => StationWebServer(api: api, page: pageBytes, libs: libs)..gateway = gateway,
+      dir: '$home/.local/share/xprs/tls',
+      callsign: () => station.callsign,
+      npub: () => station.ownNpub ?? '',
+      httpPort: config.httpPort,
+      httpsPort: config.httpsPort,
+      address: address,
+      rnsPort: config.rnsPort,
+      upnp: config.upnp,
+      staging: config.acmeStaging,
+      email: config.acmeEmail,
+      namesKeeper: config.namesKeeper,
+      keeper: keeper,
     );
-    final pn = publicName;
-    // The page's Station view: where the internet reaches this web chat and
-    // which names still wait for the router.
-    // The Reticulum node is dialable when the keeper reached it from
-    // outside: then its name goes out as `dial:` (13.0.2) on the station's
-    // announcements, and comes off again when the port closes.
-    bool? rnsOpen;
-    DateTime? portAskedAt;
-    void setDial(List<String> names, bool? open) {
-      rnsOpen = open;
-      portAskedAt = DateTime.now();
-      final prefs = PreferencesService.instanceSync;
-      if (prefs == null || open == null) return;
-      final port = config.rnsPort == NamesKeeper.rnsPort ? '' : ':${config.rnsPort}';
-      final dial = open && names.isNotEmpty ? '${names.first}$port' : '';
-      if (prefs.xprsDial != dial) {
-        prefs.xprsDial = dial;
-        LogService.instance.add(dial.isEmpty
-            ? 'server: not reachable on tcp ${config.rnsPort} from outside; no dial: announced'
-            : 'server: Reticulum node reachable at $dial (announced as dial:)');
-      }
-    }
-
-    api.addresses = () {
-      final d = PreferencesService.instanceSync?.xprsDial ?? '';
-      return WebAddresses(
-        urls: pn.urls,
-        pending: pn.pending,
-        rnsPort: config.rnsPort,
-        rnsOpen: rnsOpen,
-        dial: d.isEmpty ? null : d,
-      );
-    };
-    // While the port is not reachable, ask again every half hour, so a
-    // router rule made today is noticed today, not at next week's claim.
-    pn.askNamesAgain = () =>
-        rnsOpen != true &&
-        portAskedAt != null &&
-        DateTime.now().difference(portAskedAt!) > const Duration(minutes: 30);
-    // Its own name: from the keeper it is, or from the keeper it asks.
-    if (keeper != null) {
-      final k = keeper;
-      pn.extraNames = ({v4, v6}) async {
-        final names = await k.keepOwn(v4: v4, v6: v6);
-        setDial(names, k.ownPortOpen);
-        return names;
-      };
-    } else if (config.namesKeeper.isNotEmpty) {
-      final client = NamesClient(
-        NamesClientOptions(
-          keeper: config.namesKeeper,
-          callsign: () => station.callsign,
-          npub: () => station.ownNpub ?? '',
-          sign: (p) {
-            final d = xprsProfileScalar();
-            return d == null ? null : xprsSign(p, d);
-          },
-        ),
-        log: LogService.instance.add,
-      );
-      pn.extraNames = ({v4, v6}) async {
-        final names = await client.claim(v4: v4, v6: v6);
-        setDial(names, client.portOpen);
-        return names;
-      };
-    }
-    await publicName.start();
-    station.alsoLocal = (peer) {
-      final v4 = pn.publicIPv4;
-      return v4 != null && peer.replaceFirst('::ffff:', '') == v4;
-    };
+    await r.start();
+    station.alsoLocal = r.isOwnPublic;
   }
 
   final done = Completer<void>();
@@ -353,7 +279,7 @@ Future<void> _run(
   namesTimer?.cancel();
   namesStore?.close();
   desec?.close();
-  await publicName?.stop();
+  await reach?.stop();
   await web.stop();
   await station.stop();
   await log?.close();

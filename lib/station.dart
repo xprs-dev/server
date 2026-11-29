@@ -11,15 +11,13 @@
  *   3. The mesh core (archive, custody, the XPRS LAN bearer, the bridge).
  *   4. Reticulum: a transport node accepting clients on TCP, with uplinks to
  *      the public hubs, kept topped up.
- *   5. The web chat (WebChatServer), wired to the core like the app's share
- *      server.
+ *   5. The web chat (core StationWebServer), the same a phone serves.
  */
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 
-import 'package:reticulum/reticulum.dart' show NostrCrypto;
 import 'package:xprs_core/src/platform/core_host.dart';
 import 'package:xprs_core/src/platform/heartbeat_keep_alive.dart';
 import 'package:xprs_core/src/profile/profile_service.dart';
@@ -30,15 +28,7 @@ import 'package:xprs_core/src/services/preferences_service.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
-import 'package:xprs_core/src/services/xprs/xprs_group_mirror.dart';
-import 'package:xprs_core/src/services/xprs/xprs_digipeat.dart';
-import 'package:xprs_core/src/services/xprs/xprs_mesh_policy.dart';
-import 'package:xprs_core/src/services/xprs/xprs_history_server.dart';
-import 'package:xprs_core/src/services/xprs/xprs_ingest.dart';
 import 'package:xprs_core/src/services/xprs/xprs_lan.dart';
-import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
-import 'package:xprs_core/src/services/xprs/xprs_group_keys.dart';
-import 'package:xprs_core/src/services/xprs/xprs_groups.dart';
 import 'package:xprs_core/src/services/xprs/xprs_identity_adopt.dart';
 import 'package:xprs_core/src/services/xprs/xprs_shared_folder.dart';
 
@@ -82,7 +72,6 @@ class Station {
   final StationConfig config;
   Timer? _hubTick;
   Timer? _shareTick;
-  Timer? _mirrorTick;
   FileKeyValueStore? _store;
   WebChatApi? _api;
 
@@ -111,89 +100,10 @@ class Station {
     xprsBindWireCallsign();
     XprsLan.enabled = config.lan;
     await MeshService.instance.start(canAdvertise: false);
-    // Every verified act about a room this station runs (its own rooms and
-    // the ones it hosts) goes to the group store, which a restart replays.
-    XprsGroups.instance.onActVerified = XprsGroupKeys.instance.putAct;
-    // And the record verifies the station's own acts by the station's own key.
-    final heard = XprsGroups.instance.keyResolver;
-    XprsGroups.instance.keyResolver = (c) => heard?.call(c) ?? keyFor(c);
-    _wireSharedRooms(store);
+    // The archiver its administrator runs: the same wiring as a phone's
+    // (StationHost.run): mesh settings, rooms shared with other stations.
+    StationHost.instance.run(_api ??= _webChatApi());
     LogService.instance.add('server: mesh core up as $callsign');
-  }
-
-  /// Rooms shared between stations (XPRS.md 10.10.1): the history server
-  /// serves a hosted room only to whom the web chat API says it is shared
-  /// with, and the mirror keeps every shared pair in step with a standing
-  /// ask, once a minute at most, through the hooks the mesh already set.
-  /// The administrator's mesh settings (docs/plan-mesh-trust.md) become the
-  /// one snapshot the receive door, the digipeater and the history server
-  /// read: rebuilt here on boot and whenever the settings change.
-  String _meshSaid = '';
-  void _applyMesh(WebChatApi api, Map<String, Object> settings) {
-    final followed = <String>{};
-    for (final c in xprsCallsignList(settings['follow'])) {
-      if (c.startsWith('NPUB1')) {
-        try {
-          followed.add('X1${NostrCrypto.deriveCallsign(NostrCrypto.decodeNpub(c.toLowerCase()))}');
-        } catch (_) {
-          // not an npub after all: the API checked the shape, not the checksum
-        }
-      } else {
-        followed.add(c);
-      }
-    }
-    // The trusted stations: the administrator's list, or the mesh group's
-    // roster, which changes as acts arrive, so this runs each minute too.
-    final policy = XprsMeshPolicy.fromSettings(settings, followed: followed, peers: api.trustedSet());
-    XprsIngest.mesh = policy;
-    XprsArchive.instance.followed = followed;
-    XprsDigipeater.admits = XprsIngest.meshAdmits;
-    XprsHistoryServer.trusted = policy.named ? policy.peers.contains : null;
-    final said = 'alerts=${settings['reach_alerts']} posts=${settings['reach_posts']} '
-        'chat=${settings['reach_chat']} mode=${settings['peers_mode']} '
-        'peers=${policy.peers.join(',')} followed=${followed.length}';
-    if (said != _meshSaid) {
-      _meshSaid = said;
-      LogService.instance.add('server: mesh $said');
-    }
-  }
-
-  void _wireSharedRooms(FileKeyValueStore store) {
-    final api = _api ??= _webChatApi();
-    _applyMesh(api, api.settings);
-    api.onSettings = (s) => _applyMesh(api, s);
-    XprsHistoryServer.instance.hostedRoom = api.roomServable;
-    XprsHistoryServer.instance.roomPeers = api.roomPeers;
-    final mirror = XprsGroupMirror.instance;
-    mirror.store = store;
-    mirror.selfCallsign = () => callsign;
-    mirror.pairs = api.mirrorPairs;
-    mirror.haveKey = (g) => keyFor(g) != null;
-    mirror.onMeshRoom = api.autoMirror;
-    api.onSync = mirror.poke;
-    final prevResult = XprsIngest.onResult;
-    XprsIngest.onResult = (p) {
-      prevResult?.call(p);
-      mirror.onResult(p);
-    };
-    final prevHeard = XprsIngest.onHeardAny;
-    XprsIngest.onHeardAny = (p) {
-      prevHeard?.call(p);
-      mirror.noteHeard(p);
-    };
-    final prevAsked = XprsIngest.askedFor;
-    XprsIngest.askedFor = (p) => (prevAsked?.call(p) ?? false) || mirror.askedFor(p);
-    // A replayed act signed by somebody this station never heard (a
-    // moderator who only ever visited the peer): ask the peer for their key.
-    final prevUnknown = XprsGroups.instance.onUnknownSigner;
-    XprsGroups.instance.onUnknownSigner = (c) {
-      prevUnknown?.call(c);
-      mirror.unknownSigner(c);
-    };
-    _mirrorTick = Timer.periodic(const Duration(minutes: 1), (_) {
-      _applyMesh(api, api.settings); // a mesh's roster moves as acts arrive
-      unawaited(mirror.tick());
-    });
   }
 
   /// Reticulum and the hub uplinks. Separate from [start] because dialling
@@ -370,7 +280,6 @@ class Station {
   Future<void> stop() async {
     _hubTick?.cancel();
     _shareTick?.cancel();
-    _mirrorTick?.cancel();
   }
 }
 

@@ -6,8 +6,8 @@ the core; `../core/docs/reusable.md` lists it.
 | What | Where | Reuse it for |
 |---|---|---|
 | `FileKeyValueStore` | `lib/host/file_key_value_store.dart` | any host of the core with no shared_preferences: the core's `KeyValueStore` over one JSON file, atomic replace, writes coalesced per event-loop turn, a damaged file kept aside |
-| `WebChatServer` | `lib/http/web_chat_server.dart` | serving the webchat page (gzipped once) and `WebChatApi` over `dart:io`, HTTP or HTTPS (`startSecure`); it is the core `PublicName`'s `AcmeWebServer` (ACME challenges, redirect to HTTPS). The app's `ShareAppService` has the same socket half plus the APK download; a candidate to move to core as one class both use |
-| `Station.webChatApi()` | `lib/station.dart` | wiring `WebChatApi` to the core (archive rows, receive door, publisher). Identical to `ShareAppService._liveApi()` in the app; also a candidate for core |
+| `StationWebServer`, `RnsGateway`, `StationReach` | core `services/station/*_io.dart` | moved to core 2026-11-29: the web side, the browser gateway and the public name, the same on a phone. The server only passes its config |
+| `Station.webChatApi()` | `lib/station.dart` | the core's `stationWebChatApi` with the server's store and network; `StationHost.run` does the rest of the wiring, as on a phone |
 | `parseHostPort` | `lib/station.dart` | `host[:port]` hub entries, default 4242. Duplicates `_parseHostPort` in the app's `rns_autostart.dart`: move both to core when either changes |
 | `LogService.onLine` | core `services/log_service.dart` | a host that prints the log (console, journal) |
 | `tool/smoke_send.dart` | | signing an XPRS packet with a throwaway key and posting it as a visitor; the pattern for any API smoke test |
@@ -37,7 +37,7 @@ and `resolve`; per-client limits. `tool/gateway_probe.dart` (Dart) and
 ## The page's libraries in the binary (2026-11-29)
 
 `tool/embed_page.dart` embeds `web/lib/*` next to the page: `embeddedLibs()`
-gives name -> gzipped bytes, and `WebChatServer(libs:)` answers
+gives name -> gzipped bytes, and `StationWebServer(libs:)` answers
 `/lib/<name>` with them (gzip or plain, a day's cache). The app's
-`ShareAppService._serveLib` is the same shape over its assets. A further
+`ShareAppService._lib` gives the same from its assets. A further
 static file the page needs goes the same way, never to a CDN.
