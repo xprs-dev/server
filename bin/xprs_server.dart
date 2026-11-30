@@ -38,6 +38,7 @@ import 'package:xprs_core/src/services/station/station_host.dart';
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
 import 'package:xprs_server/autostart/autostart.dart';
 import 'package:xprs_server/cli/cli.dart';
+import 'package:xprs_server/cli/collection_cli.dart';
 import 'package:xprs_server/config/server_config.dart';
 import 'package:xprs_server/host/file_key_value_store.dart';
 import 'package:xprs_server/host/zx_names_store.dart';
@@ -139,6 +140,9 @@ Future<void> _main(List<String> argv) async {
   if (inv.command == 'update') return _update(inv, config);
   if (inv.command == 'names-release') return _namesRelease(inv, config);
   if (inv.command == 'sign') return _sign(config);
+  if (inv.command == 'collection') {
+    return _collection(inv, config, argv, configPath);
+  }
   await _run(config, argv, configPath);
 }
 
@@ -183,6 +187,7 @@ Future<void> _run(
       publicModerators: config.publicModerators,
       lan: config.lan,
       shareDirs: config.shareDirs,
+      collections: config.collections,
     ),
   );
   await station.start();
@@ -502,6 +507,27 @@ Future<void> _service(Invocation inv) async {
 /// parse. Run as the service's user with its HOME. What it signs then goes
 /// through the station's API like anything else; whoever holds this key is
 /// the station's operator (API-HTTP.md, /api/admin).
+/// `collection ...`: signed as the station, whose identity is in the data
+/// directory (the core reads HOME, so a data_dir elsewhere starts again as
+/// a child with it, as `run` does).
+Future<void> _collection(Invocation inv, ServerConfig config, List<String> argv,
+    String? configPath) async {
+  final dataDir = config.dataDir;
+  if (dataDir != null &&
+      dataDir != Platform.environment['HOME'] &&
+      Platform.environment[_childMark] == null) {
+    exit(await _relaunch(dataDir, argv, configPath));
+  }
+  final store = await FileKeyValueStore.open(
+      settingsPathFor(Platform.environment['HOME'] ?? '.'));
+  CoreHost.openPreferences = () async => store;
+  await initStorageRoot();
+  await PreferencesService.instance();
+  await ProfileService.instance.load();
+  exitCode = await runCollection(
+      inv.arguments, () => ProfileService.instance.activeProfile?.nsec);
+}
+
 Future<void> _sign(ServerConfig config) async {
   final store = await FileKeyValueStore.open(
       settingsPathFor(Platform.environment['HOME'] ?? '.'));

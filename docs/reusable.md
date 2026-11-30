@@ -41,3 +41,14 @@ gives name -> gzipped bytes, and `StationWebServer(libs:)` answers
 `/lib/<name>` with them (gzip or plain, a day's cache). The app's
 `ShareAppService._lib` gives the same from its assets. A further
 static file the page needs goes the same way, never to a CDN.
+
+## Collections on a server (2026-11-30)
+
+- `collections:` in the config (or `--collection-file`, repeatable): each
+  sealed `.zx` served by hash on every lane through the core's
+  `XprsServedCollection`, beside `share_dirs`.
+- `xprs-server collection <command> <file.zx> ...` (`lib/cli/collection_cli.dart`,
+  `runCollection`): create, add (a file or a whole directory), rm, mv, meta,
+  maintainers, list, changes, seals, signed as the station (the profile's
+  nsec, in the data dir; a `data_dir` elsewhere relaunches with it as `run`
+  does). Every command is a call into the core's `XprsCollectionBook`.

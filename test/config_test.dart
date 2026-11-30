@@ -46,6 +46,21 @@ void main() {
       expect(c.sources['http_port'], 'default');
     });
 
+    test('collections: absolute .zx paths, flag repeatable', () {
+      expect(ServerConfig.resolve().collections, isEmpty);
+      expect(ServerConfig.resolve(file: {'collections': '/srv/c/maps.zx'}).collections,
+          ['/srv/c/maps.zx']);
+      expect(() => ServerConfig.resolve(file: {'collections': ['maps.zx']}),
+          throwsA(isA<ConfigException>()));
+      expect(() => ServerConfig.resolve(file: {'collections': ['/srv/maps']}),
+          throwsA(isA<ConfigException>()));
+      expect(parseInvocation(['run', '--collection-file', '/a.zx']).overrides,
+          {'collections': ['/a.zx']});
+      expect(parseInvocation(['collection', 'list', '/a.zx', 'Music/']).arguments,
+          ['list', '/a.zx', 'Music/']);
+      expect(defaultConfigYaml(), contains('# collections:'));
+    });
+
     test('share_dirs: absolute paths, a single one or a list, flag repeatable', () {
       expect(ServerConfig.resolve().shareDirs, isEmpty);
       expect(ServerConfig.resolve(file: {'share_dirs': '/srv/maps/'}).shareDirs, ['/srv/maps']);

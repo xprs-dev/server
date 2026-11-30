@@ -20,7 +20,11 @@ const commands = <String, String>{
   'update': 'install a newer release from GitHub (--dry-run: only look)',
   'names-release': 'free a station name whose key was lost: names-release X3ABCD',
   'sign': 'sign packets as the station: one canonical wire a line on stdin, the signed wire on stdout',
+  'collection': 'write or read a collection (a sealed .zx), signed as the station: collection help',
 };
+
+/// Commands that take any number of arguments after their name.
+const _withArguments = {'collection'};
 
 /// Commands that take one argument after their name.
 const _withArgument = {'names-release'};
@@ -36,6 +40,7 @@ class Invocation {
     required this.scope,
     required this.version,
     this.argument,
+    this.arguments = const [],
   });
 
   final String command;
@@ -55,6 +60,9 @@ class Invocation {
 
   /// The argument of a command that takes one (names-release X3ABCD).
   final String? argument;
+
+  /// The arguments of a command that takes several (collection add ...).
+  final List<String> arguments;
 }
 
 ArgParser buildParser() => ArgParser()
@@ -65,6 +73,10 @@ ArgParser buildParser() => ArgParser()
   ..addMultiOption(
     'hub',
     help: 'uplink host[:port], repeatable (default: the core list)',
+  )
+  ..addMultiOption(
+    'collection-file',
+    help: 'serve this collection (a sealed .zx), repeatable',
   )
   ..addMultiOption(
     'share-dir',
@@ -127,7 +139,8 @@ Invocation parseInvocation(List<String> argv) {
     throw ConfigException("unknown command '$command' (try --help)");
   }
   final takesOne = _withArgument.contains(command);
-  if (r.rest.length > (takesOne ? 2 : 1)) {
+  final takesMany = _withArguments.contains(command);
+  if (!takesMany && r.rest.length > (takesOne ? 2 : 1)) {
     throw ConfigException('one command at a time, got: ${r.rest.join(' ')}');
   }
   if (takesOne && r.rest.length != 2) {
@@ -152,6 +165,7 @@ Invocation parseInvocation(List<String> argv) {
   if (r.wasParsed('http-address')) o['http_address'] = r['http-address'];
   if (r.wasParsed('hub')) o['hubs'] = r['hub'];
   if (r.wasParsed('share-dir')) o['share_dirs'] = r['share-dir'];
+  if (r.wasParsed('collection-file')) o['collections'] = r['collection-file'];
   if (r.wasParsed('nickname')) o['nickname'] = r['nickname'];
   if (r.wasParsed('data-dir')) o['data_dir'] = r['data-dir'];
   if (r.wasParsed('public-archiver')) {
@@ -189,5 +203,6 @@ Invocation parseInvocation(List<String> argv) {
         : null,
     version: r['version'] as bool,
     argument: takesOne ? r.rest[1] : null,
+    arguments: takesMany ? r.rest.sublist(1) : const [],
   );
 }

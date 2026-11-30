@@ -31,6 +31,7 @@ import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_lan.dart';
 import 'package:xprs_core/src/services/xprs/xprs_identity_adopt.dart';
 import 'package:xprs_core/src/services/xprs/xprs_shared_folder.dart';
+import 'package:xprs_core/src/services/collections/collection_served_io.dart';
 
 import 'config/server_config.dart';
 import 'host/file_key_value_store.dart';
@@ -55,6 +56,9 @@ class StationConfig {
   /// Directories shared read-only as XPRS folders (`share_dirs`).
   final List<String> shareDirs;
 
+  /// Collections served (`collections`).
+  final List<String> collections;
+
   const StationConfig({
     required this.settingsPath,
     this.rnsPort = 4242,
@@ -64,6 +68,7 @@ class StationConfig {
     this.publicModerators = true,
     this.lan = true,
     this.shareDirs = const [],
+    this.collections = const [],
   });
 }
 
@@ -114,6 +119,23 @@ class Station {
     _hubTick = Timer.periodic(const Duration(minutes: 5), (_) => _topUpHubs());
     RnsService.instance.onLinkDown = () => unawaited(_topUpHubs());
     _shareFolders();
+    unawaited(_serveCollections());
+  }
+
+  final List<XprsServedCollection> _collections = [];
+
+  /// `collections`: each one's files served by hash on every lane. A
+  /// collection that does not open is logged and skipped.
+  Future<void> _serveCollections() async {
+    for (final p in config.collections) {
+      final c = XprsServedCollection(p);
+      try {
+        await c.start();
+        _collections.add(c);
+      } catch (e) {
+        LogService.instance.add('collection $p: not served: $e');
+      }
+    }
   }
 
   /// `share_dirs`: each directory held, served and published as a folder
@@ -280,6 +302,10 @@ class Station {
   Future<void> stop() async {
     _hubTick?.cancel();
     _shareTick?.cancel();
+    for (final c in _collections) {
+      await c.stop();
+    }
+    _collections.clear();
   }
 }
 

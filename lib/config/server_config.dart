@@ -41,6 +41,7 @@ class ServerConfig {
     required this.namesToken,
     required this.namesKeeper,
     required this.shareDirs,
+    this.collections = const [],
     required this.sources,
   });
 
@@ -108,6 +109,11 @@ class ServerConfig {
   /// listed in a signed folder (`/srv/maps`). Empty: none.
   final List<String> shareDirs;
 
+  /// Collections served (docs/plan-collections.md): each a sealed `.zx`
+  /// whose files are held and readable in ranges over HTTP, Reticulum and
+  /// Bluetooth, like a shared directory's. Empty: none.
+  final List<String> collections;
+
   /// key -> 'default' | the config file's path | 'command line'.
   final Map<String, String> sources;
 
@@ -133,6 +139,7 @@ class ServerConfig {
     'names_token',
     'names_keeper',
     'share_dirs',
+    'collections',
   ];
 
   /// A new station's name: what it is to everybody else, an archiver
@@ -165,6 +172,7 @@ class ServerConfig {
     'names_token': null,
     'names_keeper': 'https://names.xprs.dev',
     'share_dirs': <String>[],
+    'collections': <String>[],
   };
 
   /// Layers [file] then [cli] over the defaults. Both maps use the snake_case
@@ -208,6 +216,7 @@ class ServerConfig {
       namesToken: values['names_token'] as String?,
       namesKeeper: values['names_keeper'] as String,
       shareDirs: List<String>.unmodifiable(values['share_dirs'] as List<String>),
+      collections: List<String>.unmodifiable(values['collections'] as List<String>),
       sources: Map.unmodifiable(src),
     );
   }
@@ -237,6 +246,7 @@ class ServerConfig {
       'names_token': namesToken == null ? '(none)' : '(set)',
       'names_keeper': namesKeeper.isEmpty ? '(none)' : namesKeeper,
       'share_dirs': shareDirs.isEmpty ? '(none)' : shareDirs,
+      'collections': collections.isEmpty ? '(none)' : collections,
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
     return [
@@ -293,6 +303,16 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
           dirs.add(d.trim().replaceFirst(RegExp(r'/+$'), ''));
         }
         out[k] = dirs;
+      case 'collections':
+        final list = v is List ? v : [v];
+        final files = <String>[];
+        for (final f in list) {
+          if (f is! String || !f.trim().startsWith('/') || !f.trim().endsWith('.zx')) {
+            throw bad('a list of absolute paths of .zx files');
+          }
+          files.add(f.trim());
+        }
+        out[k] = files;
       case 'acme_email':
         if (v is! String || !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim())) {
           throw bad('an e-mail address');
@@ -469,6 +489,11 @@ http_port: $httpPort
 # signed by the station. Hashed once; the hashes are kept in the data dir.
 # share_dirs:
 #   - /srv/maps
+
+# Collections served: sealed .zx archives whose files are held and readable
+# in ranges over HTTP, Reticulum and Bluetooth (xprs-server collection help).
+# collections:
+#   - /srv/collections/maps.zx
 
 # The server's own data directory (identity, archive, settings). The core
 # keeps its tree under HOME, so the server sets HOME to this.
