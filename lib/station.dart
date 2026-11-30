@@ -32,6 +32,7 @@ import 'package:xprs_core/src/services/xprs/xprs_lan.dart';
 import 'package:xprs_core/src/services/xprs/xprs_identity_adopt.dart';
 import 'package:xprs_core/src/services/xprs/xprs_shared_folder.dart';
 import 'package:xprs_core/src/services/collections/collection_served_io.dart';
+import 'package:xprs_core/src/services/collections/collection_follow_io.dart';
 
 import 'config/server_config.dart';
 import 'host/file_key_value_store.dart';
@@ -108,6 +109,10 @@ class Station {
     // The archiver its administrator runs: the same wiring as a phone's
     // (StationHost.run): mesh settings, rooms shared with other stations.
     StationHost.instance.run(_api ??= _webChatApi());
+    // The collections this station follows: it asks their holders what
+    // changed, on its own slow cadence and when they come into reach.
+    XprsCollectionFollows.instance.self = StationHost.instance.selfCall;
+    unawaited(XprsCollectionFollows.instance.start());
     LogService.instance.add('server: mesh core up as $callsign');
   }
 
