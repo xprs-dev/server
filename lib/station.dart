@@ -32,6 +32,7 @@ import 'package:xprs_core/src/services/xprs/xprs_lan.dart';
 import 'package:xprs_core/src/services/xprs/xprs_identity_adopt.dart';
 import 'package:xprs_core/src/services/xprs/xprs_shared_folder.dart';
 import 'package:xprs_core/src/services/collections/collection_served_io.dart';
+import 'package:xprs_core/src/services/collections/collection_book_io.dart';
 import 'package:xprs_core/src/services/collections/collection_follow_io.dart';
 
 import 'config/server_config.dart';
@@ -60,6 +61,9 @@ class StationConfig {
   /// Collections served (`collections`).
   final List<String> collections;
 
+  /// Collections kept from another station (`keep_collections`).
+  final List<({String id, String holder, String path})> keepCollections;
+
   const StationConfig({
     required this.settingsPath,
     this.rnsPort = 4242,
@@ -70,6 +74,7 @@ class StationConfig {
     this.lan = true,
     this.shareDirs = const [],
     this.collections = const [],
+    this.keepCollections = const [],
   });
 }
 
@@ -132,14 +137,34 @@ class Station {
   /// `collections`: each one's files served by hash on every lane. A
   /// collection that does not open is logged and skipped.
   Future<void> _serveCollections() async {
-    for (final p in config.collections) {
-      final c = XprsServedCollection(p);
-      try {
-        await c.start();
-        _collections.add(c);
-      } catch (e) {
-        LogService.instance.add('collection $p: not served: $e');
+    final follows = XprsCollectionFollows.instance;
+    await follows.start();
+    for (final k in config.keepCollections) {
+      if (!await File(k.path).exists()) {
+        // No copy yet: served from its first version kept.
+        LogService.instance.add('collection ${k.path}: no copy yet; served once kept');
+        unawaited(XprsCollectionBook.versions
+            .firstWhere((v) => v.path == File(k.path).absolute.path)
+            .then((_) => _serveOne(k.path), onError: (_) {}));
       }
+      await follows.keep(k.id, k.holder, k.path);
+    }
+    for (final p in [
+      ...config.collections,
+      for (final k in config.keepCollections) k.path,
+    ]) {
+      if (!await File(p).exists()) continue;
+      await _serveOne(p);
+    }
+  }
+
+  Future<void> _serveOne(String p) async {
+    final c = XprsServedCollection(p);
+    try {
+      await c.start();
+      _collections.add(c);
+    } catch (e) {
+      LogService.instance.add('collection $p: not served: $e');
     }
   }
 

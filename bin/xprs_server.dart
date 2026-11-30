@@ -188,6 +188,7 @@ Future<void> _run(
       lan: config.lan,
       shareDirs: config.shareDirs,
       collections: config.collections,
+      keepCollections: config.keepCollections,
     ),
   );
   await station.start();

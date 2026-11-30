@@ -79,6 +79,10 @@ ArgParser buildParser() => ArgParser()
     help: 'serve this collection (a sealed .zx), repeatable',
   )
   ..addMultiOption(
+    'keep-collection',
+    help: 'keep a copy of a collection: "ID HOLDER /path.zx", repeatable',
+  )
+  ..addMultiOption(
     'share-dir',
     help: 'share this directory read-only as an XPRS folder, repeatable',
   )
@@ -166,6 +170,7 @@ Invocation parseInvocation(List<String> argv) {
   if (r.wasParsed('hub')) o['hubs'] = r['hub'];
   if (r.wasParsed('share-dir')) o['share_dirs'] = r['share-dir'];
   if (r.wasParsed('collection-file')) o['collections'] = r['collection-file'];
+  if (r.wasParsed('keep-collection')) o['keep_collections'] = r['keep-collection'];
   if (r.wasParsed('nickname')) o['nickname'] = r['nickname'];
   if (r.wasParsed('data-dir')) o['data_dir'] = r['data-dir'];
   if (r.wasParsed('public-archiver')) {

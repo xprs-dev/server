@@ -61,6 +61,19 @@ void main() {
       expect(defaultConfigYaml(), contains('# collections:'));
     });
 
+    test('keep_collections: "ID HOLDER /path.zx", flag repeatable', () {
+      final c = ServerConfig.resolve(file: {
+        'keep_collections': ['AbCdEf.zx x3abcd /srv/c/maps.zx']
+      });
+      expect(c.keepCollections.single.id, 'AbCdEf.zx');
+      expect(c.keepCollections.single.holder, 'X3ABCD');
+      expect(c.keepCollections.single.path, '/srv/c/maps.zx');
+      expect(() => ServerConfig.resolve(file: {'keep_collections': ['AbCdEf.zx /srv/c/maps.zx']}),
+          throwsA(isA<ConfigException>()));
+      expect(parseInvocation(['run', '--keep-collection', 'A.zx X3ABCD /a.zx']).overrides,
+          {'keep_collections': ['A.zx X3ABCD /a.zx']});
+    });
+
     test('share_dirs: absolute paths, a single one or a list, flag repeatable', () {
       expect(ServerConfig.resolve().shareDirs, isEmpty);
       expect(ServerConfig.resolve(file: {'share_dirs': '/srv/maps/'}).shareDirs, ['/srv/maps']);

@@ -17,7 +17,8 @@ xprs-server collection <command> <file.zx> ...
   maintainers <file.zx> +npub... -npub...  add or remove maintainers (admin only)
   list    <file.zx> [prefix]            files, with version and size
   changes <file.zx> <since-version> [prefix]
-  seals   <file.zx>                     each version: sealed, by whom''';
+  seals   <file.zx>                     each version: sealed, by whom
+  id      <file.zx>                     the collection's id (for keep_collections)''';
 
 /// Runs one collection command; returns the exit code. [signKey] gives the
 /// station's key (nsec) for commands that write.
@@ -121,6 +122,11 @@ Future<int> runCollection(List<String> args, String? Function() signKey) async {
         for (final c in await b.changesSince(since, prefix: rest.length > 1 ? rest[1] : '')) {
           stdout.writeln('${c.generation.toString().padLeft(5)} ${c.kind.name.padRight(8)} ${c.path}');
         }
+        await b.close();
+        return 0;
+      case 'id':
+        final b = await XprsCollectionBook.open(zx);
+        stdout.writeln(await b.id() ?? '(no seals: no id)');
         await b.close();
         return 0;
       case 'seals':
