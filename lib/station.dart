@@ -146,6 +146,10 @@ class Station {
     ]) {
       if (await File(p).exists()) have.add(p);
     }
+    // Which version of each collection was announced, kept beside the
+    // shared folders' state (HOME is the data directory).
+    XprsServedCollection.stateDir =
+        '${Platform.environment['HOME'] ?? '.'}/.local/share/xprs/collections';
     final serving = XprsServedCollection.startAll(have);
     final follows = XprsCollectionFollows.instance;
     await follows.start();
