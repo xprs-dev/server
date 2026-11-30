@@ -134,38 +134,33 @@ class Station {
 
   final List<XprsServedCollection> _collections = [];
 
-  /// `collections`: each one's files served by hash on every lane. A
-  /// collection that does not open is logged and skipped.
+  /// `collections`: each one's files served by hash on every lane, the
+  /// kept copies too. A collection that does not open is logged and
+  /// skipped. Serving starts first: a question asked while they open
+  /// waits for them (XprsServedCollection.startAll).
   Future<void> _serveCollections() async {
-    final follows = XprsCollectionFollows.instance;
-    await follows.start();
-    for (final k in config.keepCollections) {
-      if (!await File(k.path).exists()) {
-        // No copy yet: served from its first version kept.
-        LogService.instance.add('collection ${k.path}: no copy yet; served once kept');
-        unawaited(XprsCollectionBook.versions
-            .firstWhere((v) => v.path == File(k.path).absolute.path)
-            .then((_) => _serveOne(k.path), onError: (_) {}));
-      }
-      await follows.keep(k.id, k.holder, k.path);
-    }
+    final have = <String>[];
     for (final p in [
       ...config.collections,
       for (final k in config.keepCollections) k.path,
     ]) {
-      if (!await File(p).exists()) continue;
-      await _serveOne(p);
+      if (await File(p).exists()) have.add(p);
     }
-  }
-
-  Future<void> _serveOne(String p) async {
-    final c = XprsServedCollection(p);
-    try {
-      await c.start();
-      _collections.add(c);
-    } catch (e) {
-      LogService.instance.add('collection $p: not served: $e');
+    final serving = XprsServedCollection.startAll(have);
+    final follows = XprsCollectionFollows.instance;
+    await follows.start();
+    for (final k in config.keepCollections) {
+      if (!have.contains(k.path)) {
+        // No copy yet: served from its first version kept.
+        LogService.instance.add('collection ${k.path}: no copy yet; served once kept');
+        unawaited(XprsCollectionBook.versions
+            .firstWhere((v) => v.path == File(k.path).absolute.path)
+            .then((_) => XprsServedCollection.startAll([k.path]).then(_collections.addAll),
+                onError: (_) {}));
+      }
+      await follows.keep(k.id, k.holder, k.path);
     }
+    _collections.addAll(await serving);
   }
 
   /// `share_dirs`: each directory held, served and published as a folder
