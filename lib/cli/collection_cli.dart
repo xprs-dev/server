@@ -4,7 +4,9 @@
 import 'dart:io';
 
 import 'package:xprs_core/src/services/collections/collection.dart';
+import 'package:reticulum/reticulum.dart' show NostrCrypto;
 import 'package:xprs_core/src/services/collections/collection_book_io.dart';
+import 'package:xprs_core/src/services/collections/collection_served_io.dart' show collectionCallsignOf, collectionKeyFileOf;
 
 const collectionUsage = '''
 xprs-server collection <command> <file.zx> ...
@@ -28,7 +30,11 @@ Future<int> runCollection(List<String> args, String? Function() signKey) async {
     return args.isEmpty || args.first == 'help' ? 0 : 2;
   }
   final cmd = args[0], zx = args[1], rest = args.sublist(2);
+  // The collection's own key (its X6, plan-collections §2b.1), kept beside
+  // the archive; a collection made before that is signed by the station.
   String key() {
+    final kf = File(collectionKeyFileOf(zx));
+    if (kf.existsSync()) return kf.readAsStringSync().trim();
     final k = signKey();
     if (k == null || k.isEmpty) {
       throw StateError('no station identity in this data directory');
@@ -40,8 +46,16 @@ Future<int> runCollection(List<String> args, String? Function() signKey) async {
     switch (cmd) {
       case 'create':
         if (rest.isEmpty) return _bad('create <file.zx> <name>');
-        final b = await XprsCollectionBook.create(zx, name: rest.join(' '), signKey: key());
-        stdout.writeln('created $zx, admin ${await b.admin()}');
+        // A key of its own: the collection is an X6 (XPRS.md §10.11), not
+        // the station; it can be handed on without the station's key.
+        final kp = NostrCrypto.generateKeyPair();
+        final kf = File(collectionKeyFileOf(zx));
+        if (kf.existsSync()) return _bad('$zx already has a key: ${kf.path}');
+        kf.writeAsStringSync(kp.nsec);
+        await Process.run('chmod', ['600', kf.path]);
+        final b = await XprsCollectionBook.create(zx, name: rest.join(' '), signKey: kp.nsec);
+        stdout.writeln('created $zx: ${collectionCallsignOf(kp.publicKeyHex)} '
+            '(its key in ${kf.path}; keep it private)');
         await b.close();
         return 0;
       case 'add':
