@@ -115,8 +115,9 @@ network, no app needed.</p>
   <li><strong>A Linux machine that stays on</strong>, with systemd (Debian,
   Ubuntu, Raspberry Pi OS and most others). A Raspberry Pi 4 or 5 with the
   64-bit Raspberry Pi OS is plenty: the server uses less than 200 MB of memory.</li>
-  <li><strong>The ready-made program is for 64-bit ARM</strong> (a Raspberry Pi
-  with a 64-bit system). On a PC (x86-64) build it from source, see the
+  <li><strong>The ready-made program is for 64-bit ARM and x86-64</strong> (a
+  Raspberry Pi with a 64-bit system, or a PC). Other processors can build it
+  from source, see the
   <a href="https://github.com/xprs-dev/server#build-from-source">README</a>.</li>
   <li><strong>Version 0.4.0 or later</strong> for the name under xprs.dev and
   for automatic updates.</li>
@@ -126,15 +127,29 @@ network, no app needed.</p>
 
 <h2 id="install"><a href="#install">Install</a></h2>
 <ol class="steps">
-  <li><p><strong>Download the program</strong> from the
-  <a href="https://github.com/xprs-dev/server/releases/latest">latest release</a>
-  and check it arrived whole:</p>
-<pre>wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-arm64
-wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-arm64.sha256
-sha256sum -c xprs-server-linux-arm64.sha256
-chmod +x xprs-server-linux-arm64</pre></li>
-  <li><p><strong>Install it as a service</strong> that starts with the machine:</p>
-<pre>sudo ./xprs-server-linux-arm64 install-service</pre>
+  <li><p><strong>Install it with one command.</strong> It downloads the binary
+  for this machine, checks its sha256, and starts it at boot:</p>
+<pre>curl -fsSL https://xprs.dev/server/install.sh | sudo sh</pre>
+  <p>To read the script before running it:</p>
+<pre>curl -fsSL https://xprs.dev/server/install.sh -o install.sh
+less install.sh
+sudo sh install.sh</pre>
+  <p>This installs a system service on port 80. For a service of your own user
+  on port 8080, with no root, use
+  <code>curl -fsSL https://xprs.dev/server/install.sh | sh -s -- --user</code>.
+  The script also takes <code>--beta</code>, <code>--version TAG</code>,
+  <code>--dry-run</code> and <code>--uninstall</code>.</p></li>
+  <li><p><strong>Or install by hand.</strong> Download the program for this
+  machine from the
+  <a href="https://github.com/xprs-dev/server/releases/latest">latest release</a>,
+  check it arrived whole, and start it as a service:</p>
+<pre># arm64 on a Raspberry Pi, x64 on a PC
+ARCH=arm64
+wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH
+wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH.sha256
+sha256sum -c xprs-server-linux-$ARCH.sha256
+chmod +x xprs-server-linux-$ARCH
+sudo ./xprs-server-linux-$ARCH install-service</pre>
   <p>This copies the program to <code>/opt/xprs-server</code>, creates a
   system user <code>xprs</code> for it, writes a commented configuration file
   to <code>/etc/xprs-server/config.yaml</code>, keeps its data in

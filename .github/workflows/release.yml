@@ -1,0 +1,119 @@
+name: release
+
+# Build the two Linux binaries the installer and the in-place updater use:
+# xprs-server-linux-x64 and xprs-server-linux-arm64, each with its .sha256.
+# Push a v* tag, or run this by hand for an existing tag.
+#
+# Hosted arm64 runners are used for the arm64 binary; Dart AOT does not
+# cross-compile. The core, reticulum-dart and zx checkouts are laid out where
+# the server's path dependencies expect them.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and attach (for example v0.4.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out the server
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          path: src/xprs/server
+      - name: Check out the core
+        uses: actions/checkout@v4
+        with:
+          repository: xprs-dev/core
+          path: src/xprs/core
+      - name: Check out reticulum-dart
+        uses: actions/checkout@v4
+        with:
+          repository: xprs-dev/reticulum-dart
+          path: src/xprs/reticulum-dart
+      - name: Check out zx
+        uses: actions/checkout@v4
+        with:
+          repository: x1watt/zx
+          path: src/x1watt/zx
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Get packages
+        working-directory: src/xprs/server
+        run: dart pub get
+      - name: Analyze and test
+        working-directory: src/xprs/server
+        run: |
+          dart analyze
+          dart test
+      - name: Build
+        working-directory: src/xprs/server
+        run: |
+          set -euo pipefail
+          mkdir -p ../../../out
+          dart compile exe bin/xprs_server.dart \
+            -o "../../../out/xprs-server-linux-${{ matrix.arch }}"
+          cd ../../../out
+          ./"xprs-server-linux-${{ matrix.arch }}" --version
+          sha256sum "xprs-server-linux-${{ matrix.arch }}" \
+            > "xprs-server-linux-${{ matrix.arch }}.sha256"
+      - name: Check the version matches the tag
+        working-directory: src/xprs/server
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          want=${TAG#v}
+          got=$(../../../out/"xprs-server-linux-${{ matrix.arch }}" --version | awk '{print $2}')
+          if [ "$got" != "$want" ]; then
+            echo "binary says $got, tag says $want" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xprs-server-linux-${{ matrix.arch }}
+          path: out/xprs-server-linux-${{ matrix.arch }}*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach the binaries to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --title "XPRS server ${TAG#v}" --generate-notes
+          fi
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/* --clobber
+          ls -l dist

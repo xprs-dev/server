@@ -23,17 +23,42 @@ has the phases).
 The whole setup, with the home router and the name under xprs.dev, step by
 step: **https://xprs.dev/server**.
 
-
-Download `xprs-server` from the [releases](https://github.com/xprs-dev/server/releases),
-make it executable, and start it at boot:
+The one-line install, for a 64-bit ARM (Raspberry Pi OS) or x86-64 Linux
+machine with systemd:
 
 ```sh
-chmod +x xprs-server
-sudo ./xprs-server install-service        # system service, web chat on port 80
+curl -fsSL https://xprs.dev/server/install.sh | sudo sh
 ```
 
-That is the whole install: the program carries its web page and its
-database engine (zx, pure Dart) inside itself, so there is nothing else to
+The script picks the binary for this machine from the newest release, checks
+its sha256, and runs `install-service`: a system service, web chat on port 80.
+For a service of your own user on port 8080, without root:
+
+```sh
+curl -fsSL https://xprs.dev/server/install.sh | sh -s -- --user
+```
+
+To review the script before running it, or to install by hand:
+
+```sh
+curl -fsSL https://xprs.dev/server/install.sh -o install.sh
+less install.sh
+sudo sh install.sh
+```
+
+```sh
+# arm64 on a Raspberry Pi, x64 on a PC
+ARCH=arm64
+wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH
+wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH.sha256
+sha256sum -c xprs-server-linux-$ARCH.sha256
+chmod +x xprs-server-linux-$ARCH
+sudo ./xprs-server-linux-$ARCH install-service
+```
+
+The installer also takes `--beta`, `--version TAG`, `--dry-run` and
+`--uninstall`. That is the whole install: the program carries its web page and
+its database engine (zx, pure Dart) inside itself, so there is nothing else to
 download and no library to install.
 
 **Update:** it happens by itself. The installer adds a timer that runs
@@ -92,14 +117,16 @@ with `target_host = x3abcd.xprs.dev` and `target_port = 4242`.
 
 ## Build from source
 
-Checked out next to `core`, `reticulum-dart` and `portal`:
+Checked out beside `core` and `reticulum-dart`, with `zx` at
+`../../x1watt/zx` as the pubspec expects:
 
 ```sh
 dart pub get
 dart compile exe bin/xprs_server.dart -o build/xprs-server
 ```
 
-The web chat page is built into the program from `lib/web/embedded_page.dart`
+To rebuild the web chat page, `portal` must also be checked out next to this
+repo. The page is built into the program from `lib/web/embedded_page.dart`
 (committed). After the page changes in `portal`, run `tool/sync_web_chat.sh`
 to rebuild `web/chat_page.html` and that file.
 
