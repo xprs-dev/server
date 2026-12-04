@@ -108,6 +108,7 @@ network, no app needed.</p>
   <li><a href="#cgnat">No public IPv4 address</a></li>
   <li><a href="#updates">Updates</a></li>
   <li><a href="#backup">Backup and moving</a></li>
+  <li><a href="#uninstall">Uninstall</a></li>
 </ul>
 
 <h2 id="need"><a href="#need">What you need</a></h2>
@@ -146,12 +147,12 @@ sudo sh install.sh</pre>
   <p>For a service of your own user on port 8080, with no root, use
   <code>curl -fsSL https://xprs.dev/server/install.sh | sh -s -- --user</code>.
   The script also takes <code>--beta</code>, <code>--version TAG</code>,
-  <code>--dry-run</code>, <code>--uninstall</code>, and the setup flags
-  <code>--no-input</code>, <code>--nsec-file FILE</code>,
-  <code>--callsign-length N</code>, <code>--admin-npub NPUB</code>,
-  <code>--admin-callsign C</code>, <code>--quota-gb N</code>,
-  <code>--maps</code>, <code>--no-maps</code>, <code>--maps-dir DIR</code>
-  and <code>--force-setup</code>.</p></li>
+  <code>--dry-run</code>, and the setup flags <code>--no-input</code>,
+  <code>--nsec-file FILE</code>, <code>--callsign-length N</code>,
+  <code>--admin-npub NPUB</code>, <code>--admin-callsign C</code>,
+  <code>--quota-gb N</code>, <code>--maps</code>, <code>--no-maps</code>,
+  <code>--maps-dir DIR</code> and <code>--force-setup</code>. To remove it
+  later, see <a href="#uninstall">Uninstall</a>.</p></li>
   <li><p><strong>Or install by hand.</strong> Download the program for this
   machine from the
   <a href="https://github.com/xprs-dev/server/releases/latest">latest release</a>,
@@ -486,6 +487,23 @@ machine claims it at once from its own address.</p>
 callsign and gets a new name. The old name returns to the pool six months after
 its last claim. If you need it sooner, ask the names keeper's operator on the
 <a href="https://github.com/xprs-dev/server/issues">issue tracker</a>.</p>
+
+<h2 id="uninstall"><a href="#uninstall">Uninstall</a></h2>
+<p>The online uninstaller stops and removes the service, its units, and the
+installed program, but keeps the config file and station data:</p>
+<pre>curl -fsSL https://xprs.dev/server/uninstall.sh | sudo sh</pre>
+<p>For a service of your own user on port 8080, with no root:</p>
+<pre>curl -fsSL https://xprs.dev/server/uninstall.sh | sh -s -- --user</pre>
+<p>To see what it would do without changing anything:</p>
+<pre>curl -fsSL https://xprs.dev/server/uninstall.sh | sudo sh -s -- --dry-run
+curl -fsSL https://xprs.dev/server/uninstall.sh | sh -s -- --user --dry-run</pre>
+<p>The station's identity and archive are kept. To delete them too, after the
+uninstaller has run:</p>
+<pre>sudo rm -rf /etc/xprs-server /var/lib/xprs-server</pre>
+<p>For a user service, remove <code>~/.config/xprs-server</code> and
+<code>~/.local/share/xprs-server</code> instead. The program-only command
+<code>xprs-server uninstall-service [--user]</code> removes the service but
+keeps the installed binary.</p>
 
 <footer>
 <p>XPRS server, source and releases at

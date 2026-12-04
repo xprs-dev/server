@@ -214,6 +214,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     fi
     exit 0
   fi
+  local_bin=$BIN
   if [ ! -x "$BIN" ]; then
     BIN=$(command -v xprs-server 2>/dev/null || true)
   fi
@@ -223,7 +224,13 @@ if [ "$UNINSTALL" -eq 1 ]; then
   else
     "$BIN" uninstall-service --user
   fi
-  say "removed. Your config file and data were kept."
+  if [ -f "$local_bin" ]; then
+    rm -f "$local_bin"
+    if [ "$SCOPE" = system ]; then
+      rmdir "$(dirname "$local_bin")" 2>/dev/null || true
+    fi
+  fi
+  say "removed the service and the installed program. Your config file and data were kept."
   exit 0
 fi
 
@@ -544,3 +551,10 @@ say ""
 say "Open $URL once the service is up."
 say "Full guide, including router ports and a name under xprs.dev:"
 say "  https://xprs.dev/server"
+say ""
+say "To remove it later:"
+if [ "$SCOPE" = system ]; then
+  say "  curl -fsSL https://xprs.dev/server/uninstall.sh | sudo sh"
+else
+  say "  curl -fsSL https://xprs.dev/server/uninstall.sh | sh -s -- --user"
+fi

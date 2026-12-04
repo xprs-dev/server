@@ -104,6 +104,28 @@ To just try it without installing:
 ./xprs-server --data-dir ~/xprs-data --http-port 8080
 ```
 
+## Uninstall
+
+The online uninstaller stops and removes the service, its units, and the
+installed program, but keeps the config file and station data:
+
+```sh
+curl -fsSL https://xprs.dev/server/uninstall.sh | sudo sh
+```
+
+For a service of your own user on port 8080:
+
+```sh
+curl -fsSL https://xprs.dev/server/uninstall.sh | sh -s -- --user
+```
+
+Both accept `--dry-run`. To delete the identity and archive too, remove
+`/etc/xprs-server` and `/var/lib/xprs-server` (system) or
+`~/.config/xprs-server` and `~/.local/share/xprs-server` (user) by hand.
+The online script removes the installed program too.
+`xprs-server uninstall-service [--user]` removes only the service and keeps
+the program.
+
 ## A name of its own: `<callsign>.xprs.dev`
 
 Every station can have a name that does not change with its address. The
