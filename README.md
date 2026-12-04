@@ -39,6 +39,9 @@ share the existing map files. Enter keeps each default. With no terminal it
 uses safe defaults: a random station, no administrator (the first local
 visitor can claim it), 60% of the free space, and no maps. With maps, it
 reserves 150 GB for the Protomaps planet before taking 60% of the rest.
+An existing install is left alone: the installer keeps its identity,
+administrator, quota and maps, and asks nothing. Pass `--force-setup` to
+choose a new identity and answer all four questions again.
 For a service of your own user on port 8080, without root:
 
 ```sh

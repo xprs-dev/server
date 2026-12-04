@@ -32,7 +32,7 @@
 #     --maps             install and share the existing map helper files
 #     --no-maps          do not install maps
 #     --maps-dir DIR     where the map files live
-#     --force-setup      replace an existing station identity
+#     --force-setup      replace the identity and ask all setup questions
 #     --dry-run          show what would happen, change nothing
 #     --uninstall        remove the service, keeping config and data
 #     -h, --help         show this help
@@ -77,7 +77,7 @@ Usage:
   --maps             install and share the existing map helper files
   --no-maps          do not install maps
   --maps-dir DIR     where the map files live
-  --force-setup      replace an existing station identity
+  --force-setup      replace the identity and ask all setup questions
   --dry-run          show what would happen, change nothing
   --uninstall        remove the service, keeping config and data
   -h, --help         show this help
@@ -313,6 +313,11 @@ if [ "$NO_INPUT" -eq 0 ] && { [ ! -r /dev/tty ] || [ ! -w /dev/tty ]; }; then
   NO_INPUT=1
 fi
 
+if [ "$NO_INPUT" -eq 0 ] && [ "$FRESH" -eq 0 ] && [ "$SETUP" -eq 0 ]; then
+  say "Existing station found: keeping identity, administrator, quota and maps."
+  say "Use --force-setup to choose a new identity and settings."
+fi
+
 ask() {
   printf '%s' "$1" >/dev/tty
   IFS= read -r answer < /dev/tty || answer=
@@ -402,8 +407,8 @@ if [ "$NEEDS_IDENTITY" -eq 1 ]; then
   IDENTITY_READY=1
 fi
 
-if [ "$SETUP" -eq 1 ]; then
-  if [ "$NO_INPUT" -eq 0 ] && [ "$FRESH" -eq 1 ]; then
+if [ "$SETUP" -eq 1 ] && [ "$NO_INPUT" -eq 0 ]; then
+  if [ "$FRESH" -eq 1 ] || [ "$FORCE_SETUP" -eq 1 ]; then
     if [ -z "$MAPS" ]; then
       ans=$(ask "Host and share the existing map files? [y/N]: ")
       case "$ans" in
@@ -426,15 +431,14 @@ if [ "$SETUP" -eq 1 ]; then
       ans=$(ask "Web chat administrator npub (blank: claim later): ")
       [ -n "$ans" ] && ADMIN_NPUB=$ans
     fi
-  elif [ "$NO_INPUT" -eq 0 ] && [ "$FRESH" -eq 0 ]; then
-    say "Existing station found: keeping identity, administrator, quota and maps."
   fi
 fi
 
 if [ -z "$MAPS" ]; then
   MAPS=0
 fi
-if [ -z "$QUOTA_GB" ] && [ "$SETUP" -eq 1 ] && [ "$FRESH" -eq 1 ]; then
+if [ -z "$QUOTA_GB" ] && [ "$SETUP" -eq 1 ] &&
+   { [ "$FRESH" -eq 1 ] || [ "$FORCE_SETUP" -eq 1 ]; }; then
   QUOTA_GB=$(quota_default "$DATA_DIR")
 fi
 if [ -n "$QUOTA_GB" ]; then
