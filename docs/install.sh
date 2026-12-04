@@ -14,16 +14,17 @@
 # It downloads the release for this machine from GitHub, checks its sha256,
 # and runs `xprs-server install-service`. No other package is needed.
 # A first install asks for the station identity, the web chat administrator,
-# an archive quota and whether to share the existing map files. Re-running
-# keeps the identity, administrator, quota and map choice unless a flag says
-# otherwise.
+# an archive quota and whether to share the existing map files. An interactive
+# re-run asks again and replaces the identity by default; pass --keep-setup to
+# keep the identity, administrator, quota and map choice. Without a terminal,
+# a re-run keeps the existing station.
 #
 # Options:
 #
 #     --user             install a user service on port 8080, no root
 #     --beta             install the newest release, including pre-releases
 #     --version TAG      install a specific release, for example v1.0.0
-#     --no-input         never ask; use defaults (random station, quota 60%)
+#     --no-input         never ask; use defaults (keeps an existing station)
 #     --nsec-file FILE   import an existing station nsec from FILE
 #     --callsign-length N  callsign characters to show, 2-5 (default 4)
 #     --admin-npub NPUB  web chat administrator
@@ -32,7 +33,8 @@
 #     --maps             install and share the existing map helper files
 #     --no-maps          do not install maps
 #     --maps-dir DIR     where the map files live
-#     --force-setup      replace the identity and ask all setup questions
+#     --force-setup      replace the identity and ask all setup questions (default)
+#     --keep-setup       keep an existing station's identity and settings
 #     --dry-run          show what would happen, change nothing
 #     --uninstall        remove the service, keeping config and data
 #     -h, --help         show this help
@@ -53,7 +55,8 @@ ADMIN_CALLSIGN=
 QUOTA_GB=
 MAPS=
 MAPS_DIR=
-FORCE_SETUP=0
+FORCE_SETUP=1
+FORCE_SETUP_EXPLICIT=0
 
 usage() {
   cat <<'EOF'
@@ -63,12 +66,12 @@ Usage:
   install.sh [--user] [--beta] [--version TAG] [--no-input] [--dry-run]
              [--nsec-file FILE] [--callsign-length N] [--admin-npub NPUB]
              [--admin-callsign C] [--quota-gb N] [--maps|--no-maps]
-             [--maps-dir DIR] [--force-setup] [--uninstall]
+             [--maps-dir DIR] [--keep-setup|--force-setup] [--uninstall]
 
   --user             install a user service on port 8080, no root
   --beta             install the newest release, including pre-releases
   --version TAG      install a specific release, for example v1.0.0
-  --no-input         never ask; use defaults
+  --no-input         never ask; use defaults (keeps an existing station)
   --nsec-file FILE   import an existing station nsec from FILE
   --callsign-length N  callsign characters to show, 2-5 (default 4)
   --admin-npub NPUB  web chat administrator
@@ -77,7 +80,8 @@ Usage:
   --maps             install and share the existing map helper files
   --no-maps          do not install maps
   --maps-dir DIR     where the map files live
-  --force-setup      replace the identity and ask all setup questions
+  --force-setup      replace the identity and ask all setup questions (default)
+  --keep-setup       keep an existing station's identity and settings
   --dry-run          show what would happen, change nothing
   --uninstall        remove the service, keeping config and data
   -h, --help         show this help
@@ -164,7 +168,8 @@ while [ $# -gt 0 ]; do
       MAPS_DIR=$1
       ;;
     --maps-dir=*) MAPS_DIR=${1#--maps-dir=} ;;
-    --force-setup) FORCE_SETUP=1 ;;
+    --force-setup) FORCE_SETUP=1; FORCE_SETUP_EXPLICIT=1 ;;
+    --keep-setup) FORCE_SETUP=0; FORCE_SETUP_EXPLICIT=1 ;;
     --version)
       shift
       [ $# -gt 0 ] || err "--version needs a tag, for example v1.0.0"
@@ -291,6 +296,18 @@ if [ -n "$QUOTA_GB" ]; then
   esac
 fi
 
+if [ "$DRY_RUN" -eq 1 ]; then
+  NO_INPUT=1
+fi
+
+if [ "$NO_INPUT" -eq 0 ] && { [ ! -r /dev/tty ] || [ ! -w /dev/tty ]; }; then
+  say "No terminal: using noninteractive defaults."
+  NO_INPUT=1
+fi
+if [ "$NO_INPUT" -eq 1 ] && [ "$FORCE_SETUP_EXPLICIT" -eq 0 ]; then
+  FORCE_SETUP=0
+fi
+
 FRESH=0
 [ -f "$DATA_DIR/.local/share/xprs/profiles.json" ] || FRESH=1
 
@@ -304,18 +321,9 @@ SETUP=0
 [ -n "$QUOTA_GB" ] && SETUP=1
 [ "$FORCE_SETUP" -eq 1 ] && SETUP=1
 
-if [ "$DRY_RUN" -eq 1 ]; then
-  NO_INPUT=1
-fi
-
-if [ "$NO_INPUT" -eq 0 ] && { [ ! -r /dev/tty ] || [ ! -w /dev/tty ]; }; then
-  say "No terminal: using noninteractive defaults."
-  NO_INPUT=1
-fi
-
 if [ "$NO_INPUT" -eq 0 ] && [ "$FRESH" -eq 0 ] && [ "$SETUP" -eq 0 ]; then
   say "Existing station found: keeping identity, administrator, quota and maps."
-  say "Use --force-setup to choose a new identity and settings."
+  say "Run without --keep-setup to choose a new identity and settings."
 fi
 
 ask() {

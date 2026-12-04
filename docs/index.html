@@ -140,13 +140,13 @@ sudo sh install.sh</pre>
   the terminal for the station identity (a random X3 callsign; <code>r</code>
   for another, <code>i</code> to import an nsec), the web chat administrator
   npub, the archive quota, and whether to share the existing map files. Enter
-  keeps each default. With no terminal it uses safe defaults: a random
-  station, no administrator (the first local visitor can claim it), 60% of
-  the free space, and no maps. With maps, it reserves 150 GB for the
-  Protomaps planet before taking 60% of the rest. An existing install is left
-  alone: the installer keeps its identity, administrator, quota and maps, and
-  asks nothing. Pass <code>--force-setup</code> to choose a new identity and
-  answer all four questions again.</p>
+  keeps each default. With no terminal on a first install it uses safe
+  defaults: a random station, no administrator (the first local visitor can
+  claim it), 60% of the free space, and no maps. With maps, it reserves 150 GB
+  for the Protomaps planet before taking 60% of the rest. An interactive
+  re-run asks again by default and replaces its station identity. Pass
+  <code>--keep-setup</code> to keep the identity, administrator, quota and maps
+  instead. A re-run with no terminal keeps the existing station.</p>
   <p>For a service of your own user on port 8080, with no root, use
   <code>curl -fsSL https://xprs.dev/server/install.sh | sh -s -- --user</code>.
   The script also takes <code>--beta</code>, <code>--version TAG</code>,
@@ -154,7 +154,8 @@ sudo sh install.sh</pre>
   <code>--nsec-file FILE</code>, <code>--callsign-length N</code>,
   <code>--admin-npub NPUB</code>, <code>--admin-callsign C</code>,
   <code>--quota-gb N</code>, <code>--maps</code>, <code>--no-maps</code>,
-  <code>--maps-dir DIR</code> and <code>--force-setup</code>. To remove it
+  <code>--maps-dir DIR</code>, <code>--force-setup</code> and
+  <code>--keep-setup</code>. To remove it
   later, see <a href="#uninstall">Uninstall</a>.</p></li>
   <li><p><strong>Or install by hand.</strong> Download the program for this
   machine from the

@@ -35,13 +35,13 @@ its sha256, asks the first-run questions, and runs `install-service`: a system
 service, web chat on port 80. On a first install it asks on the terminal for
 the station identity (a random X3 callsign; `r` for another, `i` to import an
 nsec), the web chat administrator npub, the archive quota, and whether to
-share the existing map files. Enter keeps each default. With no terminal it
-uses safe defaults: a random station, no administrator (the first local
-visitor can claim it), 60% of the free space, and no maps. With maps, it
-reserves 150 GB for the Protomaps planet before taking 60% of the rest.
-An existing install is left alone: the installer keeps its identity,
-administrator, quota and maps, and asks nothing. Pass `--force-setup` to
-choose a new identity and answer all four questions again.
+share the existing map files. Enter keeps each default. With no terminal on a
+first install it uses safe defaults: a random station, no administrator (the
+first local visitor can claim it), 60% of the free space, and no maps. With
+maps, it reserves 150 GB for the Protomaps planet before taking 60% of the
+rest. An interactive re-run asks again by default and replaces its station
+identity. Pass `--keep-setup` to keep the identity, administrator, quota and
+maps instead. A re-run with no terminal keeps the existing station.
 For a service of your own user on port 8080, without root:
 
 ```sh
@@ -69,8 +69,8 @@ sudo ./xprs-server-linux-$ARCH install-service --setup
 The installer also takes `--beta`, `--version TAG`, `--dry-run`,
 `--uninstall`, and the setup flags `--no-input`, `--nsec-file FILE`,
 `--callsign-length N`, `--admin-npub NPUB`, `--admin-callsign C`,
-`--quota-gb N`, `--maps`, `--no-maps`, `--maps-dir DIR` and
-`--force-setup`. `install-service --setup` runs the same first-run step by
+`--quota-gb N`, `--maps`, `--no-maps`, `--maps-dir DIR`, `--force-setup`
+and `--keep-setup`. `install-service --setup` runs the same first-run step by
 hand; without it the service makes a random station and the first local
 visitor can claim the web chat. That is the whole install: the program carries
 its web page and its database engine (zx, pure Dart) inside itself, so there
