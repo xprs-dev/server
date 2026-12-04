@@ -22,7 +22,7 @@
 #
 #     --user             install a user service on port 8080, no root
 #     --beta             install the newest release, including pre-releases
-#     --version TAG      install a specific release, for example v0.4.0
+#     --version TAG      install a specific release, for example v1.0.0
 #     --no-input         never ask; use defaults (random station, quota 60%)
 #     --nsec-file FILE   import an existing station nsec from FILE
 #     --callsign-length N  callsign characters to show, 2-5 (default 4)
@@ -67,7 +67,7 @@ Usage:
 
   --user             install a user service on port 8080, no root
   --beta             install the newest release, including pre-releases
-  --version TAG      install a specific release, for example v0.4.0
+  --version TAG      install a specific release, for example v1.0.0
   --no-input         never ask; use defaults
   --nsec-file FILE   import an existing station nsec from FILE
   --callsign-length N  callsign characters to show, 2-5 (default 4)
@@ -167,7 +167,7 @@ while [ $# -gt 0 ]; do
     --force-setup) FORCE_SETUP=1 ;;
     --version)
       shift
-      [ $# -gt 0 ] || err "--version needs a tag, for example v0.4.0"
+      [ $# -gt 0 ] || err "--version needs a tag, for example v1.0.0"
       TAG=$1
       ;;
     --version=*) TAG=${1#--version=} ;;

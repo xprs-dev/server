@@ -120,7 +120,7 @@ network, no app needed.</p>
   Raspberry Pi with a 64-bit system, or a PC). Other processors can build it
   from source, see the
   <a href="https://github.com/xprs-dev/server#build-from-source">README</a>.</li>
-  <li><strong>Version 0.4.0 or later</strong> for the name under xprs.dev and
+  <li><strong>Version 1.0.0 or later</strong> for the name under xprs.dev and
   for automatic updates.</li>
   <li><strong>A cable or WiFi connection</strong> to your home router, and the
   router's password, for <a href="#router">part 2</a>.</li>
@@ -178,7 +178,7 @@ sudo ./xprs-server-linux-$ARCH install-service --setup</pre>
   <li><p><strong>See that it runs:</strong></p>
 <pre>systemctl status xprs-server
 journalctl -u xprs-server -f      # the log, live; Ctrl+C to leave</pre>
-  <p>The log says <code>server: 0.4.0, X3ABCD web chat ready</code>.
+  <p>The log says <code>server: 1.0.0, X3ABCD web chat ready</code>.
   <code>X3ABCD</code> is your station's callsign: it was made from the
   station's own key the first time it started, and it is how every other
   station knows it.</p></li>
@@ -408,7 +408,7 @@ account, no form, no e-mail.</p>
   <li>When the address changes, the station notices within 15 minutes and
   claims again. It also renews the claim every week.</li>
 </ol>
-<p>All of it is automatic in version 0.4.0 and later; there is nothing to
+<p>All of it is automatic in version 1.0.0 and later; there is nothing to
 turn on. It needs exactly what part 2 set up: the station reachable on ports 80
 and 443 from the internet.</p>
 
