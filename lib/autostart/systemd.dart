@@ -54,6 +54,13 @@ class SystemdLayout {
   String get _unitDir => unitPath.substring(0, unitPath.lastIndexOf('/'));
   String get updateServicePath => '$_unitDir/$_updateService';
   String get updateTimerPath => '$_unitDir/$_updateTimer';
+  String get mapsServicePath => '$_unitDir/maps-monthly.service';
+  String get mapsTimerPath => '$_unitDir/maps-monthly.timer';
+
+  /// The maps live in /srv/maps for the system service, and beside the data
+  /// directory for a user service (which cannot write /srv).
+  String get defaultMapsDir =>
+      scope == ServiceScope.system ? '/srv/maps' : '$dataDir/maps';
 
   static String _xdg(String? xdg, String home) =>
       (xdg != null && xdg.isNotEmpty) ? xdg : '$home/.config';
@@ -129,6 +136,38 @@ Persistent=true
 WantedBy=timers.target
 ''';
 
+/// The existing maps unit, with only the user, directory and command changed
+/// for this install scope. The map download and cut logic stays in the files
+/// the server repo already carries.
+String renderMapsService(
+  SystemdLayout l, {
+  required String source,
+  required String mapsDir,
+}) {
+  final system = l.scope == ServiceScope.system;
+  final out = <String>[];
+  for (final line in source.split('\n')) {
+    if (line.startsWith('User=')) {
+      if (system) out.add('User=xprs');
+      continue;
+    }
+    if (line.startsWith('Group=')) {
+      if (system) out.add('Group=xprs');
+      continue;
+    }
+    if (line.startsWith('Environment=MAPS_DIR=')) {
+      out.add('Environment=${_q('MAPS_DIR=$mapsDir')}');
+      continue;
+    }
+    if (line.startsWith('ExecStart=')) {
+      out.add('ExecStart=${_q('$mapsDir/bin/maps_monthly.sh')}');
+      continue;
+    }
+    out.add(line);
+  }
+  return out.join('\n');
+}
+
 class SystemdBackend implements AutostartBackend {
   @override
   String get name => 'systemd';
@@ -199,6 +238,10 @@ class SystemdBackend implements AutostartBackend {
     }
     final exe = system ? '${l.installDir}/xprs-server' : o.exePath;
     final cfg = o.configPath ?? l.configPath;
+    final mapsDir = o.mapsSource == null
+        ? null
+        : (o.mapsDir ?? l.defaultMapsDir);
+
     return [
       if (system)
         ServiceStep('create system user xprs (if missing)', () async {
@@ -220,17 +263,79 @@ class SystemdBackend implements AutostartBackend {
         ServiceStep('copy ${o.exePath} to $exe', () async {
           await _copyAtomic(o.exePath, exe, 493); // 0755
         }),
+      ServiceStep('create data directory ${l.dataDir}', () async {
+        await Directory(l.dataDir).create(recursive: true);
+      }),
       ServiceStep(
         'write $cfg with port ${l.defaultHttpPort} (kept if it exists)',
         () async {
-          if (File(cfg).existsSync()) return;
-          await _writeFile(
-            cfg,
-            defaultConfigYaml(httpPort: l.defaultHttpPort, dataDir: l.dataDir),
-            420,
-          );
+          final f = File(cfg);
+          final dirs = [if (mapsDir != null) mapsDir];
+          if (!f.existsSync()) {
+            await _writeFile(
+              cfg,
+              defaultConfigYaml(
+                httpPort: l.defaultHttpPort,
+                dataDir: l.dataDir,
+                shareDirs: dirs,
+              ),
+              420,
+            );
+            return;
+          }
+          if (mapsDir == null) return;
+          final before = await f.readAsString();
+          final after = addShareDirToYaml(before, mapsDir);
+          if (after != before) await f.writeAsString(after);
         },
       ),
+      if (mapsDir != null)
+        ServiceStep('install the existing maps helper in $mapsDir', () async {
+          final src = o.mapsSource!;
+          for (final name in const [
+            'maps_monthly.sh',
+            'pmtiles_zoom_cut.py',
+            'maps-monthly.service',
+            'maps-monthly.timer',
+          ]) {
+            if (!File('$src/$name').existsSync()) {
+              throw ServiceException('maps source is missing $name: $src');
+            }
+          }
+          await Directory('$mapsDir/bin').create(recursive: true);
+          await _copyAtomic(
+            '$src/maps_monthly.sh',
+            '$mapsDir/bin/maps_monthly.sh',
+            493,
+          );
+          await _copyAtomic(
+            '$src/pmtiles_zoom_cut.py',
+            '$mapsDir/bin/pmtiles_zoom_cut.py',
+            420,
+          );
+          await _writeFile(
+            l.mapsServicePath,
+            renderMapsService(
+              l,
+              source: await File('$src/maps-monthly.service').readAsString(),
+              mapsDir: mapsDir,
+            ),
+            420,
+          );
+          await _writeFile(
+            l.mapsTimerPath,
+            await File('$src/maps-monthly.timer').readAsString(),
+            420,
+          );
+          if (system) {
+            final r = await Process.run('chown', ['-R', 'xprs:xprs', mapsDir]);
+            if (r.exitCode != 0) {
+              throw ServiceException(
+                'chown $mapsDir failed: ${r.stderr}'.trim(),
+              );
+            }
+          }
+        }),
       ServiceStep('write ${l.unitPath}', () async {
         await _writeFile(
           l.unitPath,
@@ -238,18 +343,45 @@ class SystemdBackend implements AutostartBackend {
           420,
         );
       }),
-      ServiceStep('write ${l.updateServicePath} and ${l.updateTimerPath}',
+      ServiceStep(
+        'write ${l.updateServicePath} and ${l.updateTimerPath}',
+        () async {
+          await _writeFile(
+            l.updateServicePath,
+            renderUpdateService(l, exe: exe, configPath: cfg),
+            420,
+          );
+          await _writeFile(l.updateTimerPath, renderUpdateTimer(l), 420);
+        },
+      ),
+      if (o.setup)
+        ServiceStep('stop the running service before seeding', () async {
+          await _systemctl(o.scope, ['stop', _unitName], allowFail: true);
+        }),
+      if (o.setup)
+        ServiceStep(
+          'seed the station identity, administrator and quota',
           () async {
-        await _writeFile(
-          l.updateServicePath,
-          renderUpdateService(l, exe: exe, configPath: cfg),
-          420,
-        );
-        await _writeFile(l.updateTimerPath, renderUpdateTimer(l), 420);
-      }),
-      if (!system)
-        ServiceStep('create data directory ${l.dataDir}', () async {
-          await Directory(l.dataDir).create(recursive: true);
+            final p = await Process.start(
+              exe,
+              ['first-run', ...o.setupArgs, '--config', cfg],
+              environment: {...Platform.environment, 'HOME': l.dataDir},
+              mode: ProcessStartMode.inheritStdio,
+            );
+            final rc = await p.exitCode;
+            if (rc != 0) {
+              throw ServiceException('first-run failed with exit code $rc');
+            }
+          },
+        ),
+      if (system)
+        ServiceStep('give ${l.dataDir} to xprs', () async {
+          final r = await Process.run('chown', ['-R', 'xprs:xprs', l.dataDir]);
+          if (r.exitCode != 0) {
+            throw ServiceException(
+              'chown ${l.dataDir} failed: ${r.stderr}'.trim(),
+            );
+          }
         }),
       ServiceStep(
         'systemctl ${_ctl(o.scope, ['daemon-reload']).join(' ')}',
@@ -262,6 +394,10 @@ class SystemdBackend implements AutostartBackend {
       ServiceStep('enable the update timer (every six hours)', () async {
         await _systemctl(o.scope, ['enable', '--now', _updateTimer]);
       }),
+      if (mapsDir != null)
+        ServiceStep('enable the monthly maps timer', () async {
+          await _systemctl(o.scope, ['enable', '--now', 'maps-monthly.timer']);
+        }),
     ];
   }
 
@@ -275,8 +411,7 @@ class SystemdBackend implements AutostartBackend {
       );
     }
     return [
-      ServiceStep('stop and disable the service and the update timer',
-          () async {
+      ServiceStep('stop and disable the service and the timers', () async {
         await _systemctl(o.scope, [
           'disable',
           '--now',
@@ -287,13 +422,27 @@ class SystemdBackend implements AutostartBackend {
           '--now',
           _updateTimer,
         ], allowFail: true);
+        await _systemctl(o.scope, [
+          'disable',
+          '--now',
+          'maps-monthly.timer',
+        ], allowFail: true);
       }),
-      ServiceStep('remove ${l.unitPath} and the update units', () async {
-        for (final p in [l.unitPath, l.updateServicePath, l.updateTimerPath]) {
-          final f = File(p);
-          if (f.existsSync()) await f.delete();
-        }
-      }),
+      ServiceStep(
+        'remove ${l.unitPath}, the update units and the maps units',
+        () async {
+          for (final p in [
+            l.unitPath,
+            l.updateServicePath,
+            l.updateTimerPath,
+            l.mapsServicePath,
+            l.mapsTimerPath,
+          ]) {
+            final f = File(p);
+            if (f.existsSync()) await f.delete();
+          }
+        },
+      ),
       ServiceStep(
         'systemctl daemon-reload',
         () => _systemctl(o.scope, ['daemon-reload']),
@@ -360,7 +509,10 @@ class SystemdBackend implements AutostartBackend {
 
   @override
   Future<bool> isActive(ServiceScope scope) async {
-    final r = await Process.run('systemctl', _ctl(scope, ['is-active', _unitName]));
+    final r = await Process.run(
+      'systemctl',
+      _ctl(scope, ['is-active', _unitName]),
+    );
     return r.exitCode == 0 && (r.stdout as String).trim() == 'active';
   }
 

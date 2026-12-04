@@ -128,17 +128,30 @@ network, no app needed.</p>
 <h2 id="install"><a href="#install">Install</a></h2>
 <ol class="steps">
   <li><p><strong>Install it with one command.</strong> It downloads the binary
-  for this machine, checks its sha256, and starts it at boot:</p>
+  for this machine, checks its sha256, asks the first-run questions, and
+  starts it at boot:</p>
 <pre>curl -fsSL https://xprs.dev/server/install.sh | sudo sh</pre>
   <p>To read the script before running it:</p>
 <pre>curl -fsSL https://xprs.dev/server/install.sh -o install.sh
 less install.sh
 sudo sh install.sh</pre>
-  <p>This installs a system service on port 80. For a service of your own user
-  on port 8080, with no root, use
+  <p>This installs a system service on port 80. On a first install it asks on
+  the terminal for the station identity (a random X3 callsign; <code>r</code>
+  for another, <code>i</code> to import an nsec), the web chat administrator
+  npub, the archive quota, and whether to share the existing map files. Enter
+  keeps each default. With no terminal it uses safe defaults: a random
+  station, no administrator (the first local visitor can claim it), 60% of
+  the free space, and no maps. With maps, it reserves 150 GB for the
+  Protomaps planet before taking 60% of the rest.</p>
+  <p>For a service of your own user on port 8080, with no root, use
   <code>curl -fsSL https://xprs.dev/server/install.sh | sh -s -- --user</code>.
   The script also takes <code>--beta</code>, <code>--version TAG</code>,
-  <code>--dry-run</code> and <code>--uninstall</code>.</p></li>
+  <code>--dry-run</code>, <code>--uninstall</code>, and the setup flags
+  <code>--no-input</code>, <code>--nsec-file FILE</code>,
+  <code>--callsign-length N</code>, <code>--admin-npub NPUB</code>,
+  <code>--admin-callsign C</code>, <code>--quota-gb N</code>,
+  <code>--maps</code>, <code>--no-maps</code>, <code>--maps-dir DIR</code>
+  and <code>--force-setup</code>.</p></li>
   <li><p><strong>Or install by hand.</strong> Download the program for this
   machine from the
   <a href="https://github.com/xprs-dev/server/releases/latest">latest release</a>,
@@ -149,12 +162,18 @@ wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-lin
 wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH.sha256
 sha256sum -c xprs-server-linux-$ARCH.sha256
 chmod +x xprs-server-linux-$ARCH
-sudo ./xprs-server-linux-$ARCH install-service</pre>
+sudo ./xprs-server-linux-$ARCH install-service --setup</pre>
   <p>This copies the program to <code>/opt/xprs-server</code>, creates a
   system user <code>xprs</code> for it, writes a commented configuration file
   to <code>/etc/xprs-server/config.yaml</code>, keeps its data in
-  <code>/var/lib/xprs-server</code>, and starts it on port 80. Nothing else is
-  needed: the web page is inside the program.</p></li>
+  <code>/var/lib/xprs-server</code>, asks the setup questions, and starts it on
+  port 80. Without <code>--setup</code> the service makes a random station and
+  the first local visitor can claim the web chat. Nothing else is needed: the
+  web page is inside the program.</p>
+  <p>The maps option does not add a second server. It installs the existing
+  <code>tool/maps_monthly.sh</code>, <code>tool/pmtiles_zoom_cut.py</code> and
+  their systemd timer, then shares the map directory as an XPRS folder. The
+  first timer run downloads the Protomaps planet.</p></li>
   <li><p><strong>See that it runs:</strong></p>
 <pre>systemctl status xprs-server
 journalctl -u xprs-server -f      # the log, live; Ctrl+C to leave</pre>
@@ -169,11 +188,12 @@ journalctl -u xprs-server -f      # the log, live; Ctrl+C to leave</pre>
 </ol>
 
 <h2 id="admin"><a href="#admin">Become its administrator</a></h2>
-<p>The first person who opens <strong>Administration</strong> from the menu
-(&#9776;), on the station's own network, can claim it. From then on only that
-person changes its settings: who may post, how far messages travel, the look of
-the page, and whether it updates itself. Claim it before you open the station
-to the internet; a claim from the internet is refused anyway.</p>
+<p>If you gave an npub during setup, that key is already the administrator.
+Otherwise the first person who opens <strong>Administration</strong> from the
+menu (&#9776;), on the station's own network, can claim it. From then on only
+that person changes its settings: who may post, how far messages travel, the
+look of the page, and whether it updates itself. Claim it before you open the
+station to the internet; a claim from the internet is refused anyway.</p>
 
 <h2 id="router"><a href="#router">Reach it from the internet</a></h2>
 <p>At home, every device shares one internet address: the router's. When

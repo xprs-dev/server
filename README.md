@@ -31,7 +31,14 @@ curl -fsSL https://xprs.dev/server/install.sh | sudo sh
 ```
 
 The script picks the binary for this machine from the newest release, checks
-its sha256, and runs `install-service`: a system service, web chat on port 80.
+its sha256, asks the first-run questions, and runs `install-service`: a system
+service, web chat on port 80. On a first install it asks on the terminal for
+the station identity (a random X3 callsign; `r` for another, `i` to import an
+nsec), the web chat administrator npub, the archive quota, and whether to
+share the existing map files. Enter keeps each default. With no terminal it
+uses safe defaults: a random station, no administrator (the first local
+visitor can claim it), 60% of the free space, and no maps. With maps, it
+reserves 150 GB for the Protomaps planet before taking 60% of the rest.
 For a service of your own user on port 8080, without root:
 
 ```sh
@@ -53,13 +60,23 @@ wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-lin
 wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH.sha256
 sha256sum -c xprs-server-linux-$ARCH.sha256
 chmod +x xprs-server-linux-$ARCH
-sudo ./xprs-server-linux-$ARCH install-service
+sudo ./xprs-server-linux-$ARCH install-service --setup
 ```
 
-The installer also takes `--beta`, `--version TAG`, `--dry-run` and
-`--uninstall`. That is the whole install: the program carries its web page and
-its database engine (zx, pure Dart) inside itself, so there is nothing else to
-download and no library to install.
+The installer also takes `--beta`, `--version TAG`, `--dry-run`,
+`--uninstall`, and the setup flags `--no-input`, `--nsec-file FILE`,
+`--callsign-length N`, `--admin-npub NPUB`, `--admin-callsign C`,
+`--quota-gb N`, `--maps`, `--no-maps`, `--maps-dir DIR` and
+`--force-setup`. `install-service --setup` runs the same first-run step by
+hand; without it the service makes a random station and the first local
+visitor can claim the web chat. That is the whole install: the program carries
+its web page and its database engine (zx, pure Dart) inside itself, so there
+is nothing else to download and no library to install.
+
+The maps option does not add a second server. It installs the existing
+`tool/maps_monthly.sh`, `tool/pmtiles_zoom_cut.py` and their systemd timer,
+then shares the map directory as an XPRS folder. The first timer run downloads
+the Protomaps planet.
 
 **Update:** it happens by itself. The installer adds a timer that runs
 `xprs-server update` every six hours: when a newer release is on GitHub,
@@ -78,7 +95,8 @@ sudo xprs-server update               # install it now (--force: even when switc
 ```
 
 Downloading a release and running `sudo ./xprs-server install-service`
-again still works and keeps your config file and data.
+again still works and keeps your config file, data, station identity,
+administrator, quota and map choice unless a setup flag says otherwise.
 
 To just try it without installing:
 
@@ -171,8 +189,8 @@ xprs-server print-config       # every option in effect, and where it came from
 ## Start at boot
 
 ```sh
-sudo ./xprs-server install-service         # system: port 80, user xprs, sandboxed
-./xprs-server install-service --user       # this user only: port 8080, no root
+sudo ./xprs-server install-service --setup  # system: ask setup, then start on port 80
+./xprs-server install-service --user --setup # this user only: port 8080, no root
 xprs-server install-service --dry-run       # show what would change, do nothing
 xprs-server service-status [--user]
 xprs-server uninstall-service [--user]      # keeps your config and data
@@ -186,7 +204,8 @@ xprs-server update [--dry-run]              # install a newer release now
 | macOS (launchd), Windows | not yet; the same `install-service` command will do it. Prints the manual steps meanwhile |
 
 Installing again updates the binary and restarts the service; your config file
-is never overwritten. Newer releases install themselves (see Update above). After editing the config: `systemctl restart xprs-server`
+is never overwritten, and the station identity, administrator, quota and map
+choice are kept. Newer releases install themselves (see Update above). After editing the config: `systemctl restart xprs-server`
 (`systemctl --user restart ...` for a user service).
 
 On a public address, put TLS in front (Caddy, nginx); the server trusts

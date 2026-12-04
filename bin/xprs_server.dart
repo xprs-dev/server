@@ -41,6 +41,8 @@ import 'package:xprs_server/cli/cli.dart';
 import 'package:xprs_server/cli/collection_cli.dart';
 import 'package:xprs_server/config/server_config.dart';
 import 'package:xprs_server/host/file_key_value_store.dart';
+import 'package:xprs_server/host/paths.dart';
+import 'package:xprs_server/setup/first_run.dart';
 import 'package:xprs_server/host/zx_names_store.dart';
 import 'package:xprs_core/src/services/station/station_web_server_io.dart';
 import 'package:xprs_server/autostart/systemd.dart';
@@ -57,19 +59,13 @@ bool _up = false;
 /// Set in the child when the server re-launched itself with a new HOME.
 const _childMark = 'XPRS_SERVER_CHILD';
 
-/// The station's settings file under its HOME (the administrator's settings
-/// among them; FileKeyValueStore).
-String settingsPathFor(String home) =>
-    '$home/.local/share/xprs/server_settings.json';
-
-/// The names keeper's files under its HOME: the record store and the
-/// operator's release requests (`names-release`, bin only, never the network).
-String namesDirFor(String home) => '$home/.local/share/xprs/names';
-
 Future<void> main(List<String> argv) async {
   // Names whatever holds this isolate for a quarter of a second
   // (performance.md 8.29); the line goes to the journal with the rest.
-  final watch = StallWatch(report: LogService.instance.add, label: 'server isolate');
+  final watch = StallWatch(
+    report: LogService.instance.add,
+    label: 'server isolate',
+  );
   await runZonedGuarded(
     () async {
       // Mistakes by the person at the keyboard get a one-line message, not a
@@ -85,6 +81,9 @@ Future<void> main(List<String> argv) async {
       } on UpdateException catch (e) {
         stderr.writeln('xprs-server: $e');
         exit(1);
+      } on FirstRunException catch (e) {
+        stderr.writeln('xprs-server: $e');
+        exit(2);
       }
     },
     zoneSpecification: watch.spec,
@@ -137,6 +136,9 @@ Future<void> _main(List<String> argv) async {
     stdout.writeln(config.describe());
     return;
   }
+  if (inv.command == 'first-run') {
+    return _firstRun(inv, config, argv, configPath);
+  }
   if (inv.command == 'update') return _update(inv, config);
   if (inv.command == 'names-release') return _namesRelease(inv, config);
   if (inv.command == 'sign') return _sign(config);
@@ -144,6 +146,39 @@ Future<void> _main(List<String> argv) async {
     return _collection(inv, config, argv, configPath);
   }
   await _run(config, argv, configPath);
+}
+
+/// `xprs-server first-run`: seed the station's identity, web chat
+/// administrator and archive quota before the service starts. The installer
+/// runs it as a child with HOME already set to the data directory.
+Future<void> _firstRun(
+  Invocation inv,
+  ServerConfig config,
+  List<String> argv,
+  String? configPath,
+) async {
+  final dataDir = config.dataDir;
+  if (dataDir != null &&
+      dataDir != Platform.environment['HOME'] &&
+      Platform.environment[_childMark] == null) {
+    await Directory(dataDir).create(recursive: true);
+    exit(await _relaunch(dataDir, argv, configPath));
+  }
+
+  final interactive = !inv.noInput && Tty.available;
+  await runFirstRun(
+    FirstRunOptions(
+      nickname: config.nickname,
+      callsignLength: inv.callsignLength,
+      nsecFile: inv.nsecFile,
+      adminNpub: inv.adminNpub,
+      adminCallsign: inv.adminCallsign,
+      archiveQuotaGb: inv.archiveQuotaGb,
+      force: inv.forceSetup,
+      interactive: interactive,
+    ),
+    ask: interactive ? Tty.ask : null,
+  );
 }
 
 Future<void> _run(
@@ -200,7 +235,8 @@ Future<void> _run(
   // (portal/docs/plan-browser-reticulum.md).
   await StationHost.instance.serve(true, claim: false);
   final gateway = RnsGateway(api: api, station: () => station.callsign);
-  final web = StationWebServer(api: api, page: pageBytes, libs: libs)..gateway = gateway;
+  final web = StationWebServer(api: api, page: pageBytes, libs: libs)
+    ..gateway = gateway;
   var address = config.httpAddress;
   if (address == '::') {
     address = await web.startAnywhere(port: config.httpPort);
@@ -209,7 +245,8 @@ Future<void> _run(
   }
 
   LogService.instance.add(
-      'server: $kServerVersion, ${station.callsign} web chat ready');
+    'server: $kServerVersion, ${station.callsign} web chat ready',
+  );
   _up = true;
   unawaited(station.startNetwork());
 
@@ -239,15 +276,20 @@ Future<void> _run(
       // Every claimant is tested from outside on 13.4's port: a ping that
       // must come back signed by the claimant (xprs_port_probe_io.dart).
       keeper.probePort = (address, call, keyHex) => xprsPortAnswers(
-          address, NamesKeeper.rnsPort,
-          asker: station.callsign, call: call, keyHex: keyHex);
+        address,
+        NamesKeeper.rnsPort,
+        asker: station.callsign,
+        call: call,
+        keyHex: keyHex,
+      );
       final k = keeper;
       namesTimer = Timer.periodic(const Duration(minutes: 1), (_) async {
         await _namesReleaseRequests(k, namesDirFor(home));
         await k.sweep();
       });
       LogService.instance.add(
-          'names: keeping $zone (${namesStore.length} names) for other stations');
+        'names: keeping $zone (${namesStore.length} names) for other stations',
+      );
     }
   }
 
@@ -258,7 +300,9 @@ Future<void> _run(
     final r = reach = StationReach(
       api: api,
       web: web,
-      newServer: () => StationWebServer(api: api, page: pageBytes, libs: libs)..gateway = gateway,
+      newServer: () =>
+          StationWebServer(api: api, page: pageBytes, libs: libs)
+            ..gateway = gateway,
       dir: '$home/.local/share/xprs/tls',
       callsign: () => station.callsign,
       npub: () => station.ownNpub ?? '',
@@ -357,12 +401,15 @@ Future<void> _update(Invocation inv, ServerConfig config) async {
   final exe = Platform.resolvedExecutable;
   if (SystemdBackend.isDartVm(exe)) {
     throw UpdateException(
-        'this is the Dart VM, not the compiled server; nothing to update');
+      'this is the Dart VM, not the compiled server; nothing to update',
+    );
   }
   final home = config.dataDir ?? Platform.environment['HOME'] ?? '.';
   if (!inv.force && !await _adminAllowsUpdates(settingsPathFor(home))) {
-    stdout.writeln('automatic updates are switched off in Administration '
-        '(xprs-server update --force installs anyway)');
+    stdout.writeln(
+      'automatic updates are switched off in Administration '
+      '(xprs-server update --force installs anyway)',
+    );
     return;
   }
   final updater = Updater(
@@ -377,7 +424,9 @@ Future<void> _update(Invocation inv, ServerConfig config) async {
     stdout.writeln('${check.describe(updater.arch)} (${channel.name} channel)');
     if (!check.newer) return;
     if (inv.dryRun) {
-      stdout.writeln('[dry run] would install ${check.release!.version} over $exe');
+      stdout.writeln(
+        '[dry run] would install ${check.release!.version} over $exe',
+      );
       return;
     }
     final backend = AutostartBackend.forPlatform();
@@ -410,18 +459,24 @@ Future<void> _namesRelease(Invocation inv, ServerConfig config) async {
   final home = config.dataDir ?? Platform.environment['HOME'] ?? '.';
   final f = File('${namesDirFor(home)}/release.txt');
   if (inv.dryRun) {
-    stdout.writeln('[dry run] would ask the keeper to free ${call.toLowerCase()}.${config.namesZone}');
+    stdout.writeln(
+      '[dry run] would ask the keeper to free ${call.toLowerCase()}.${config.namesZone}',
+    );
     return;
   }
   try {
     await f.parent.create(recursive: true);
     await f.writeAsString('$call\n', mode: FileMode.append, flush: true);
   } on FileSystemException catch (e) {
-    throw ConfigException('cannot write ${f.path}: ${e.osError?.message ?? e.message}'
-        ' (the system service keeps its files as root: sudo)');
+    throw ConfigException(
+      'cannot write ${f.path}: ${e.osError?.message ?? e.message}'
+      ' (the system service keeps its files as root: sudo)',
+    );
   }
-  stdout.writeln('asked the keeper to free ${call.toLowerCase()}.${config.namesZone}; '
-      'it acts within a minute (journalctl -u xprs-server)');
+  stdout.writeln(
+    'asked the keeper to free ${call.toLowerCase()}.${config.namesZone}; '
+    'it acts within a minute (journalctl -u xprs-server)',
+  );
 }
 
 /// The keeper reads the operator's release requests and frees each label.
@@ -441,7 +496,8 @@ Future<void> _namesReleaseRequests(NamesKeeper k, String dir) async {
     if (call.isEmpty) continue;
     final done = await k.release(call);
     LogService.instance.add(
-        'names: operator release of $call: ${done ? 'freed' : 'no such name'}');
+      'names: operator release of $call: ${done ? 'freed' : 'no such name'}',
+    );
   }
 }
 
@@ -482,11 +538,30 @@ Future<void> _service(Invocation inv) async {
     exit(await backend.status(scope));
   }
   final installing = inv.command == 'install-service';
+  final setupArgs = [
+    if (inv.callsignLength != null) ...[
+      '--callsign-length',
+      '${inv.callsignLength}',
+    ],
+    if (inv.nsecFile != null) ...['--nsec-file', inv.nsecFile!],
+    if (inv.adminNpub != null) ...['--admin-npub', inv.adminNpub!],
+    if (inv.adminCallsign != null) ...['--admin-callsign', inv.adminCallsign!],
+    if (inv.archiveQuotaGb != null) ...[
+      '--archive-quota-gb',
+      '${inv.archiveQuotaGb}',
+    ],
+    if (inv.forceSetup) '--force-setup',
+    if (inv.noInput) '--no-input',
+  ];
   final opts = ServiceOptions(
     scope: scope,
     exePath: Platform.resolvedExecutable,
     configPath: inv.configPath,
     dryRun: inv.dryRun,
+    setup: inv.setup,
+    setupArgs: setupArgs,
+    mapsSource: inv.maps == false ? null : inv.mapsSource,
+    mapsDir: inv.mapsDir,
   );
   final steps = installing
       ? await backend.installSteps(opts)
@@ -511,8 +586,12 @@ Future<void> _service(Invocation inv) async {
 /// `collection ...`: signed as the station, whose identity is in the data
 /// directory (the core reads HOME, so a data_dir elsewhere starts again as
 /// a child with it, as `run` does).
-Future<void> _collection(Invocation inv, ServerConfig config, List<String> argv,
-    String? configPath) async {
+Future<void> _collection(
+  Invocation inv,
+  ServerConfig config,
+  List<String> argv,
+  String? configPath,
+) async {
   final dataDir = config.dataDir;
   if (dataDir != null &&
       dataDir != Platform.environment['HOME'] &&
@@ -520,18 +599,22 @@ Future<void> _collection(Invocation inv, ServerConfig config, List<String> argv,
     exit(await _relaunch(dataDir, argv, configPath));
   }
   final store = await FileKeyValueStore.open(
-      settingsPathFor(Platform.environment['HOME'] ?? '.'));
+    settingsPathFor(Platform.environment['HOME'] ?? '.'),
+  );
   CoreHost.openPreferences = () async => store;
   await initStorageRoot();
   await PreferencesService.instance();
   await ProfileService.instance.load();
   exitCode = await runCollection(
-      inv.arguments, () => ProfileService.instance.activeProfile?.nsec);
+    inv.arguments,
+    () => ProfileService.instance.activeProfile?.nsec,
+  );
 }
 
 Future<void> _sign(ServerConfig config) async {
   final store = await FileKeyValueStore.open(
-      settingsPathFor(Platform.environment['HOME'] ?? '.'));
+    settingsPathFor(Platform.environment['HOME'] ?? '.'),
+  );
   CoreHost.openPreferences = () async => store;
   await initStorageRoot();
   await PreferencesService.instance();
@@ -542,7 +625,8 @@ Future<void> _sign(ServerConfig config) async {
     exitCode = 1;
     return;
   }
-  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+  await for (final line
+      in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
     final p = XprsPacket.parse(line.trim());
     stdout.writeln(p == null ? '' : xprsSign(p, d).encode());
   }

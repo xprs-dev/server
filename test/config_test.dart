@@ -19,9 +19,13 @@ void main() {
       expect(d.httpAddress, '::');
       final c = ServerConfig.resolve(
         file: {'public_name': false, 'acme_email': 'op@example.org'},
-        cli: parseInvocation(
-                ['--https-port', '8443', '--no-upnp', '--no-lan', '--acme-staging'])
-            .overrides,
+        cli: parseInvocation([
+          '--https-port',
+          '8443',
+          '--no-upnp',
+          '--no-lan',
+          '--acme-staging',
+        ]).overrides,
       );
       expect(c.publicName, isFalse);
       expect(c.acmeEmail, 'op@example.org');
@@ -29,10 +33,14 @@ void main() {
       expect(c.upnp, isFalse);
       expect(c.lan, isFalse);
       expect(c.acmeStaging, isTrue);
-      expect(() => ServerConfig.resolve(file: {'acme_email': 'nope'}),
-          throwsA(isA<ConfigException>()));
-      expect(() => ServerConfig.resolve(file: {'https_port': 0}),
-          throwsA(isA<ConfigException>()));
+      expect(
+        () => ServerConfig.resolve(file: {'acme_email': 'nope'}),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => ServerConfig.resolve(file: {'https_port': 0}),
+        throwsA(isA<ConfigException>()),
+      );
       expect(defaultConfigYaml(), contains('# public_name: true'));
     });
 
@@ -48,42 +56,106 @@ void main() {
 
     test('collections: absolute .zx paths, flag repeatable', () {
       expect(ServerConfig.resolve().collections, isEmpty);
-      expect(ServerConfig.resolve(file: {'collections': '/srv/c/maps.zx'}).collections,
-          ['/srv/c/maps.zx']);
-      expect(() => ServerConfig.resolve(file: {'collections': ['maps.zx']}),
-          throwsA(isA<ConfigException>()));
-      expect(() => ServerConfig.resolve(file: {'collections': ['/srv/maps']}),
-          throwsA(isA<ConfigException>()));
-      expect(parseInvocation(['run', '--collection-file', '/a.zx']).overrides,
-          {'collections': ['/a.zx']});
-      expect(parseInvocation(['collection', 'list', '/a.zx', 'Music/']).arguments,
-          ['list', '/a.zx', 'Music/']);
+      expect(
+        ServerConfig.resolve(
+          file: {'collections': '/srv/c/maps.zx'},
+        ).collections,
+        ['/srv/c/maps.zx'],
+      );
+      expect(
+        () => ServerConfig.resolve(
+          file: {
+            'collections': ['maps.zx'],
+          },
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => ServerConfig.resolve(
+          file: {
+            'collections': ['/srv/maps'],
+          },
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(parseInvocation(['run', '--collection-file', '/a.zx']).overrides, {
+        'collections': ['/a.zx'],
+      });
+      expect(
+        parseInvocation(['collection', 'list', '/a.zx', 'Music/']).arguments,
+        ['list', '/a.zx', 'Music/'],
+      );
       expect(defaultConfigYaml(), contains('# collections:'));
     });
 
     test('keep_collections: "ID HOLDER /path.zx", flag repeatable', () {
-      final c = ServerConfig.resolve(file: {
-        'keep_collections': ['AbCdEf.zx x3abcd /srv/c/maps.zx']
-      });
+      final c = ServerConfig.resolve(
+        file: {
+          'keep_collections': ['AbCdEf.zx x3abcd /srv/c/maps.zx'],
+        },
+      );
       expect(c.keepCollections.single.id, 'AbCdEf.zx');
       expect(c.keepCollections.single.holder, 'X3ABCD');
       expect(c.keepCollections.single.path, '/srv/c/maps.zx');
-      expect(() => ServerConfig.resolve(file: {'keep_collections': ['AbCdEf.zx /srv/c/maps.zx']}),
-          throwsA(isA<ConfigException>()));
-      expect(parseInvocation(['run', '--keep-collection', 'A.zx X3ABCD /a.zx']).overrides,
-          {'keep_collections': ['A.zx X3ABCD /a.zx']});
+      expect(
+        () => ServerConfig.resolve(
+          file: {
+            'keep_collections': ['AbCdEf.zx /srv/c/maps.zx'],
+          },
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        parseInvocation([
+          'run',
+          '--keep-collection',
+          'A.zx X3ABCD /a.zx',
+        ]).overrides,
+        {
+          'keep_collections': ['A.zx X3ABCD /a.zx'],
+        },
+      );
     });
 
-    test('share_dirs: absolute paths, a single one or a list, flag repeatable', () {
-      expect(ServerConfig.resolve().shareDirs, isEmpty);
-      expect(ServerConfig.resolve(file: {'share_dirs': '/srv/maps/'}).shareDirs, ['/srv/maps']);
-      expect(ServerConfig.resolve(file: {'share_dirs': ['/a', '/b']}).shareDirs, ['/a', '/b']);
-      expect(() => ServerConfig.resolve(file: {'share_dirs': ['maps']}),
-          throwsA(isA<ConfigException>()));
-      expect(parseInvocation(['run', '--share-dir', '/a', '--share-dir', '/b']).overrides,
-          {'share_dirs': ['/a', '/b']});
-      expect(defaultConfigYaml(), contains('# share_dirs:'));
-    });
+    test(
+      'share_dirs: absolute paths, a single one or a list, flag repeatable',
+      () {
+        expect(ServerConfig.resolve().shareDirs, isEmpty);
+        expect(
+          ServerConfig.resolve(file: {'share_dirs': '/srv/maps/'}).shareDirs,
+          ['/srv/maps'],
+        );
+        expect(
+          ServerConfig.resolve(
+            file: {
+              'share_dirs': ['/a', '/b'],
+            },
+          ).shareDirs,
+          ['/a', '/b'],
+        );
+        expect(
+          () => ServerConfig.resolve(
+            file: {
+              'share_dirs': ['maps'],
+            },
+          ),
+          throwsA(isA<ConfigException>()),
+        );
+        expect(
+          parseInvocation([
+            'run',
+            '--share-dir',
+            '/a',
+            '--share-dir',
+            '/b',
+          ]).overrides,
+          {
+            'share_dirs': ['/a', '/b'],
+          },
+        );
+        expect(defaultConfigYaml(), contains('# share_dirs:'));
+      },
+    );
 
     test('command line beats file beats default, sources recorded', () {
       final c = ServerConfig.resolve(
@@ -124,10 +196,45 @@ void main() {
     });
 
     test('there is no option to serve another page', () {
-      expect(() => ServerConfig.resolve(file: {'page': '/tmp/x.html'}),
-          throwsA(isA<ConfigException>()));
-      expect(() => parseInvocation(['--page', '/tmp/x.html']),
-          throwsA(isA<FormatException>()));
+      expect(
+        () => ServerConfig.resolve(file: {'page': '/tmp/x.html'}),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => parseInvocation(['--page', '/tmp/x.html']),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('addShareDirToYaml handles the forms the shipped file uses', () {
+      expect(
+        addShareDirToYaml('http_port: 80\n', '/srv/maps'),
+        'http_port: 80\n\nshare_dirs:\n  - /srv/maps\n',
+      );
+      expect(
+        addShareDirToYaml('share_dirs:\nfoo: 1\n', '/srv/maps'),
+        'share_dirs:\n  - /srv/maps\nfoo: 1\n',
+      );
+      expect(
+        addShareDirToYaml('share_dirs:\n  - /a\n', '/srv/maps'),
+        'share_dirs:\n  - /a\n  - /srv/maps\n',
+      );
+      expect(
+        addShareDirToYaml('share_dirs:\n  - /srv/maps\n', '/srv/maps'),
+        'share_dirs:\n  - /srv/maps\n',
+      );
+      expect(
+        addShareDirToYaml('share_dirs: []\n', '/srv/maps'),
+        'share_dirs:\n  - /srv/maps\n',
+      );
+      expect(
+        addShareDirToYaml('share_dirs: [/a, /b]\n', '/srv/maps'),
+        'share_dirs:\n  - /a\n  - /b\n  - /srv/maps\n',
+      );
+      expect(
+        addShareDirToYaml('share_dirs: /a\n', '/srv/maps'),
+        'share_dirs:\n  - /a\n  - /srv/maps\n',
+      );
     });
 
     test('a key left empty is "not set"; one hub string becomes a list', () {
@@ -225,6 +332,81 @@ void main() {
       expect(i.configPath, '/c.yaml');
     });
 
+    test('first-run flags are parsed and conflicting maps flags fail', () {
+      final i = parseInvocation([
+        'first-run',
+        '--no-input',
+        '--callsign-length',
+        '3',
+        '--nsec-file',
+        '/k.nsec',
+        '--admin-npub',
+        'npub1x',
+        '--admin-callsign',
+        'X1ABCD',
+        '--archive-quota-gb',
+        '12',
+        '--force-setup',
+      ]);
+      expect(i.command, 'first-run');
+      expect(i.noInput, isTrue);
+      expect(i.callsignLength, 3);
+      expect(i.nsecFile, '/k.nsec');
+      expect(i.adminNpub, 'npub1x');
+      expect(i.adminCallsign, 'X1ABCD');
+      expect(i.archiveQuotaGb, 12);
+      expect(i.forceSetup, isTrue);
+
+      final s = parseInvocation([
+        'install-service',
+        '--user',
+        '--setup',
+        '--maps',
+        '--maps-source',
+        '/src',
+        '--maps-dir',
+        '/srv/maps',
+      ]);
+      expect(s.setup, isTrue);
+      expect(s.maps, isTrue);
+      expect(s.mapsSource, '/src');
+      expect(s.mapsDir, '/srv/maps');
+
+      expect(parseInvocation(['install-service', '--no-maps']).maps, isFalse);
+      expect(
+        () => parseInvocation(['first-run', '--callsign-length', '6']),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => parseInvocation(['first-run', '--archive-quota-gb', '-1']),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => parseInvocation(['install-service', '--maps']),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => parseInvocation([
+          'install-service',
+          '--no-maps',
+          '--maps-source',
+          '/src',
+        ]),
+        throwsA(isA<ConfigException>()),
+      );
+      expect(
+        () => parseInvocation([
+          'install-service',
+          '--maps',
+          '--maps-source',
+          '/src',
+          '--maps-dir',
+          'maps',
+        ]),
+        throwsA(isA<ConfigException>()),
+      );
+    });
+
     test('bad port, unknown command, system+user are errors', () {
       expect(
         () => parseInvocation(['--http-port', 'x']),
@@ -289,6 +471,60 @@ void main() {
       );
       expect(l.defaultHttpPort, 8080);
       expect(l.unitPath, '/home/a b/.config/systemd/user/xprs-server.service');
+    });
+
+    test('maps unit keeps the existing command, changes the scope', () {
+      final source = File('tool/maps-monthly.service').readAsStringSync();
+      final sys = renderMapsService(
+        SystemdLayout.system(),
+        source: source,
+        mapsDir: '/srv/maps',
+      );
+      expect(sys, contains('User=xprs'));
+      expect(sys, isNot(contains('User=brito')));
+      expect(sys, contains('Environment=MAPS_DIR=/srv/maps'));
+      expect(sys, contains('ExecStart=/srv/maps/bin/maps_monthly.sh'));
+      expect(sys, contains('RestartPreventExitStatus=2'));
+
+      final usr = renderMapsService(
+        SystemdLayout.user('/home/a b'),
+        source: source,
+        mapsDir: '/home/a b/maps',
+      );
+      expect(usr, isNot(contains('User=')));
+      expect(usr, contains('Environment="MAPS_DIR=/home/a b/maps"'));
+      expect(usr, contains('ExecStart="/home/a b/maps/bin/maps_monthly.sh"'));
+    });
+
+    test('dry run with setup and maps lists those steps in order', () async {
+      final steps = await SystemdBackend().installSteps(
+        const ServiceOptions(
+          scope: ServiceScope.user,
+          exePath: '/x/xprs-server',
+          dryRun: true,
+          setup: true,
+          setupArgs: ['--no-input'],
+          mapsSource: '/src/maps',
+          mapsDir: '/maps',
+        ),
+      );
+      final d = steps.map((s) => s.description).toList();
+      final maps = d.indexWhere(
+        (x) => x.contains('install the existing maps helper in /maps'),
+      );
+      final unit = d.indexWhere((x) => x.contains('write /'));
+      final stop = d.indexWhere(
+        (x) => x.contains('stop the running service before seeding'),
+      );
+      final seed = d.indexWhere((x) => x.contains('seed the station identity'));
+      expect(maps, isNonNegative);
+      expect(seed, isNonNegative);
+      expect(unit, isNonNegative);
+      expect(stop, isNonNegative);
+      expect(d.any((x) => x.contains('write /maps')), isFalse);
+      expect(maps, lessThan(seed));
+      expect(stop, lessThan(seed));
+      expect(seed, lessThan(d.indexWhere((x) => x.contains('enable at boot'))));
     });
 
     test('dry run lists steps and touches nothing', () async {

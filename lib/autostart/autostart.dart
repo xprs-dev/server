@@ -26,6 +26,10 @@ class ServiceOptions {
     required this.exePath,
     this.configPath,
     this.dryRun = false,
+    this.setup = false,
+    this.setupArgs = const [],
+    this.mapsSource,
+    this.mapsDir,
   });
 
   final ServiceScope scope;
@@ -36,6 +40,16 @@ class ServiceOptions {
   /// Where the service's config file lives (default: the backend's choice).
   final String? configPath;
   final bool dryRun;
+
+  /// Run `first-run` before the service starts.
+  final bool setup;
+
+  /// Extra first-run flags (callsign, nsec file, administrator, quota...).
+  final List<String> setupArgs;
+
+  /// Existing map helper files to install, and where the maps live.
+  final String? mapsSource;
+  final String? mapsDir;
 }
 
 class ServiceStep {
@@ -130,7 +144,7 @@ class UnsupportedBackend implements AutostartBackend {
 /// Prints each step and, unless [dryRun], runs it.
 Future<void> runSteps(List<ServiceStep> steps, {required bool dryRun}) async {
   for (final s in steps) {
-    stdout.writeln('${dryRun ? '[dry run] ' : '• '}${s.description}');
+    stdout.writeln('${dryRun ? '[dry run] ' : '* '}${s.description}');
     if (!dryRun) await s.run();
   }
 }

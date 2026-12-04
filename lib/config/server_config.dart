@@ -224,10 +224,16 @@ class ServerConfig {
       namesZone: values['names_zone'] as String?,
       namesToken: values['names_token'] as String?,
       namesKeeper: values['names_keeper'] as String,
-      shareDirs: List<String>.unmodifiable(values['share_dirs'] as List<String>),
-      collections: List<String>.unmodifiable(values['collections'] as List<String>),
+      shareDirs: List<String>.unmodifiable(
+        values['share_dirs'] as List<String>,
+      ),
+      collections: List<String>.unmodifiable(
+        values['collections'] as List<String>,
+      ),
       keepCollections: List.unmodifiable(
-          values['keep_collections'] as List<({String id, String holder, String path})>),
+        values['keep_collections']
+            as List<({String id, String holder, String path})>,
+      ),
       sources: Map.unmodifiable(src),
     );
   }
@@ -321,7 +327,9 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
         final list = v is List ? v : [v];
         final files = <String>[];
         for (final f in list) {
-          if (f is! String || !f.trim().startsWith('/') || !f.trim().endsWith('.zx')) {
+          if (f is! String ||
+              !f.trim().startsWith('/') ||
+              !f.trim().endsWith('.zx')) {
             throw bad('a list of absolute paths of .zx files');
           }
           files.add(f.trim());
@@ -331,19 +339,28 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
         final list = v is List ? v : [v];
         final keeps = <({String id, String holder, String path})>[];
         for (final e in list) {
-          final parts = e is String ? e.trim().split(RegExp(r'\s+')) : const <String>[];
+          final parts = e is String
+              ? e.trim().split(RegExp(r'\s+'))
+              : const <String>[];
           if (parts.length != 3 ||
               !parts[0].endsWith('.zx') ||
-              !RegExp(r'^X[1-5][0-9A-Z]{2,5}$').hasMatch(parts[1].toUpperCase()) ||
+              !RegExp(
+                r'^X[1-5][0-9A-Z]{2,5}$',
+              ).hasMatch(parts[1].toUpperCase()) ||
               !parts[2].startsWith('/') ||
               !parts[2].endsWith('.zx')) {
             throw bad('a list of "ID HOLDER /path.zx"');
           }
-          keeps.add((id: parts[0], holder: parts[1].toUpperCase(), path: parts[2]));
+          keeps.add((
+            id: parts[0],
+            holder: parts[1].toUpperCase(),
+            path: parts[2],
+          ));
         }
         out[k] = keeps;
       case 'acme_email':
-        if (v is! String || !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim())) {
+        if (v is! String ||
+            !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim())) {
           throw bad('an e-mail address');
         }
         out[k] = v.trim();
@@ -360,7 +377,9 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
         out[k] = v.trim();
       case 'names_zone':
         if (v is! String ||
-            !RegExp(r'^[a-z0-9-]+(\.[a-z0-9-]+)+$').hasMatch(v.trim().toLowerCase())) {
+            !RegExp(
+              r'^[a-z0-9-]+(\.[a-z0-9-]+)+$',
+            ).hasMatch(v.trim().toLowerCase())) {
           throw bad('a domain name');
         }
         out[k] = v.trim().toLowerCase();
@@ -424,7 +443,7 @@ List<String> configSearchPaths({Map<String, String>? env, String? home}) {
 
 /// The config file to use: [explicit] (--config) or $XPRS_SERVER_CONFIG must
 /// exist; otherwise the first of [configSearchPaths] that does. Null: none,
-/// which is fine — the defaults and the command line are enough.
+/// which is fine - the defaults and the command line are enough.
 String? findConfigFile({String? explicit, Map<String, String>? env}) {
   final e = env ?? Platform.environment;
   final named = explicit ?? e['XPRS_SERVER_CONFIG'];
@@ -440,10 +459,85 @@ String? findConfigFile({String? explicit, Map<String, String>? env}) {
   return null;
 }
 
+/// Add [dir] to an existing config's `share_dirs` without rewriting the rest
+/// of the file. Handles the forms the shipped config uses: an absent key, an
+/// empty list, an inline list, a scalar, and a block list.
+String addShareDirToYaml(String text, String dir) {
+  final lines = text.split('\n');
+  final key = RegExp(r'^([ \t]*)share_dirs:[ \t]*(.*)$');
+  for (var i = 0; i < lines.length; i++) {
+    final m = key.firstMatch(lines[i]);
+    if (m == null) continue;
+    final indent = m.group(1)!;
+    final rest = m.group(2)!.trim();
+    final item = '$indent  ';
+
+    if (rest.isEmpty) {
+      var j = i + 1;
+      var last = i;
+      while (j < lines.length) {
+        final line = lines[j];
+        if (line.trim().isEmpty) {
+          j++;
+          continue;
+        }
+        if (!line.startsWith(item)) break;
+        final v = RegExp(
+          r'^[ \t]*-\s*(.*)$',
+        ).firstMatch(line)?.group(1)?.trim();
+        if (v == null) break;
+        if (v == dir || v == '"$dir"' || v == "'$dir'") return text;
+        last = j;
+        j++;
+      }
+      lines.insert(last + 1, '$item- $dir');
+      return lines.join('\n');
+    }
+
+    if (rest == '[]') {
+      lines[i] = '${indent}share_dirs:';
+      lines.insert(i + 1, '$item- $dir');
+      return lines.join('\n');
+    }
+
+    if (rest.startsWith('[') && rest.endsWith(']')) {
+      final inner = rest.substring(1, rest.length - 1).trim();
+      final values = [
+        for (final v in inner.split(','))
+          if (v.trim().isNotEmpty) v.trim(),
+      ];
+      if (values.contains(dir) ||
+          values.contains('"$dir"') ||
+          values.contains("'$dir'")) {
+        return text;
+      }
+      lines[i] = '${indent}share_dirs:';
+      for (var k = 0; k < values.length; k++) {
+        lines.insert(i + 1 + k, '$item- ${values[k]}');
+      }
+      lines.insert(i + 1 + values.length, '$item- $dir');
+      return lines.join('\n');
+    }
+
+    if (rest == dir || rest == '"$dir"' || rest == "'$dir'") return text;
+    lines[i] = '${indent}share_dirs:';
+    lines.insert(i + 1, '$item- $rest');
+    lines.insert(i + 2, '$item- $dir');
+    return lines.join('\n');
+  }
+
+  final sep = text.isEmpty || text.endsWith('\n') ? '' : '\n';
+  return '$text$sep\nshare_dirs:\n  - $dir\n';
+}
+
 /// A commented starting file. [httpPort] and [dataDir] are written live when
 /// given (the service installer does); everything else is shown as a comment
 /// with its default, so the file documents every option.
-String defaultConfigYaml({int httpPort = 80, String? dataDir}) =>
+String defaultConfigYaml({
+  int httpPort = 80,
+  String? dataDir,
+  List<String> shareDirs = const [],
+}) =>
     '''
 # XPRS server configuration.
 #
@@ -516,8 +610,7 @@ http_port: $httpPort
 # Directories shared read-only as XPRS folders: every file is held and
 # readable in ranges over HTTP and Reticulum, and the folder is published,
 # signed by the station. Hashed once; the hashes are kept in the data dir.
-# share_dirs:
-#   - /srv/maps
+${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDirs.map((d) => '  - $d').join('\n')}'}
 
 # Collections served: sealed .zx archives whose files are held and readable
 # in ranges over HTTP, Reticulum and Bluetooth (xprs-server collection help).
