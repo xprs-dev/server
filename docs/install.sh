@@ -153,26 +153,8 @@ else
 fi
 chmod 755 "$PROG"
 
-# A release before 1.1.0 has no `setup`: it installs the way it always did
-# (its own first-run questions). Goes once 1.1.0 is the oldest one offered.
-if ! "$PROG" --help 2>/dev/null | grep -q '^  setup '; then
-  say "Release $TAG has the older setup; installing it the way it installs."
-  if [ "$SCOPE" = user ]; then
-    BIN_DIR=${XDG_BIN_HOME:-$HOME/.local/bin}
-    mkdir -p "$BIN_DIR"
-    cp "$PROG" "$BIN_DIR/xprs-server.new" && mv "$BIN_DIR/xprs-server.new" "$BIN_DIR/xprs-server"
-    PROG=$BIN_DIR/xprs-server
-    set -- install-service --user --setup
-  else
-    set -- install-service --setup
-  fi
-  if (exec </dev/tty) 2>/dev/null; then
-    "$PROG" "$@" < /dev/tty
-  else
-    "$PROG" "$@" --no-input
-  fi
-  exit $?
-fi
+"$PROG" --help 2>/dev/null | grep -q '^  setup ' ||
+  err "release $TAG predates this installer; use --version v1.1.0 or newer"
 
 if [ "$HELP" -eq 1 ]; then
   sed -n '2,35p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
