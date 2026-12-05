@@ -3,4 +3,4 @@
 // kServerVersion is what `xprs-server --version` prints and what the updater
 // (lib/update/updater.dart) compares with the newest GitHub release.
 
-const String kServerVersion = '1.1.0';
+const String kServerVersion = '1.1.1';
