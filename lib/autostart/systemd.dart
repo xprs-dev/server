@@ -28,6 +28,21 @@ const _updateTimer = 'xprs-server-update.timer';
 /// `xprs-server` on the PATH for the system install.
 const _pathLink = '/usr/local/bin/xprs-server';
 
+/// The system log's size limit, set by the system install: journald trims
+/// the oldest entries past it, so a busy station never fills the disk with
+/// logs (its default allows up to 4 GB). Named 50- so that an administrator's
+/// own drop-in with a later name still wins.
+const journaldDropIn = '/etc/systemd/journald.conf.d/50-xprs-server.conf';
+const journaldMaxUse = '1G';
+
+String renderJournaldLimit() => '''
+# Written by xprs-server install-service: the system log stays under
+# $journaldMaxUse, the oldest entries are trimmed first. Removed by
+# uninstall-service. Override with a later-named file in this directory.
+[Journal]
+SystemMaxUse=$journaldMaxUse
+''';
+
 /// Where each scope keeps its files. Pure, so tests can check them.
 class SystemdLayout {
   SystemdLayout.system()
@@ -393,6 +408,11 @@ class SystemdBackend implements AutostartBackend {
             );
           }
         }),
+      if (system)
+        ServiceStep(
+          'keep the system log under $journaldMaxUse ($journaldDropIn)',
+          () => ensureLogLimit(),
+        ),
       ServiceStep(
         'systemctl ${_ctl(o.scope, ['daemon-reload']).join(' ')}',
         () => _systemctl(o.scope, ['daemon-reload']),
@@ -448,7 +468,8 @@ class SystemdBackend implements AutostartBackend {
         ], allowFail: true);
       }),
       ServiceStep(
-        'remove ${l.unitPath}, the update units and the maps units',
+        'remove ${l.unitPath}, the update units, the maps units'
+        '${o.scope == ServiceScope.system ? ' and the log limit' : ''}',
         () async {
           for (final p in [
             l.unitPath,
@@ -461,6 +482,8 @@ class SystemdBackend implements AutostartBackend {
             if (f.existsSync()) await f.delete();
           }
           if (o.scope == ServiceScope.system) {
+            final limit = File(journaldDropIn);
+            if (limit.existsSync()) await limit.delete();
             final link = Link(_pathLink);
             if (link.existsSync() &&
                 link.targetSync() == '${l.installDir}/xprs-server') {
@@ -544,6 +567,21 @@ class SystemdBackend implements AutostartBackend {
 
   /// True for `dart` / `dartaotruntime`: the program was not compiled.
   static bool isDartVm(String exe) => _isDartVm(exe);
+
+  /// Writes [journaldDropIn] when it is missing or differs, and restarts
+  /// journald so it trims to the limit at once. Needs root. Also run by
+  /// `xprs-server update`, so stations installed before the limit get it.
+  /// True when it changed something.
+  static Future<bool> ensureLogLimit() async {
+    final f = File(journaldDropIn);
+    final want = renderJournaldLimit();
+    if (f.existsSync() && f.readAsStringSync() == want) return false;
+    await _writeFile(journaldDropIn, want, 420); // 0644
+    await Process.run('systemctl', ['restart', 'systemd-journald']);
+    return true;
+  }
+
+  static bool isRoot() => _isRoot();
 
   static bool _isRoot() {
     final r = Process.runSync('id', ['-u']);

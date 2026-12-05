@@ -519,6 +519,36 @@ void main() {
       expect(p, isNot(contains('map')));
     });
 
+    test('a system install caps the system log; a user install leaves it',
+        () async {
+      expect(renderJournaldLimit(), contains('[Journal]\nSystemMaxUse=1G\n'));
+      expect(journaldDropIn, '/etc/systemd/journald.conf.d/50-xprs-server.conf');
+      Future<String> steps(ServiceScope scope, {bool remove = false}) async {
+        final o = ServiceOptions(
+          scope: scope,
+          exePath: '/x/xprs-server',
+          dryRun: true,
+        );
+        final b = SystemdBackend();
+        final s = remove ? await b.uninstallSteps(o) : await b.installSteps(o);
+        return s.map((x) => x.description).join('\n');
+      }
+
+      expect(
+        await steps(ServiceScope.system),
+        contains('keep the system log under 1G ($journaldDropIn)'),
+      );
+      expect(await steps(ServiceScope.user), isNot(contains('system log')));
+      expect(
+        await steps(ServiceScope.system, remove: true),
+        contains('and the log limit'),
+      );
+      expect(
+        await steps(ServiceScope.user, remove: true),
+        isNot(contains('log limit')),
+      );
+    });
+
     test('dry run lists steps and touches nothing', () async {
       final steps = await SystemdBackend().installSteps(
         const ServiceOptions(

@@ -532,6 +532,16 @@ Future<void> _update(Invocation inv, ServerConfig config) async {
     log: stdout.writeln,
   );
   try {
+    final backend = AutostartBackend.forPlatform();
+    final scope = await backend.installedScope(exe);
+    // A system station installed before the log limit existed gets it here.
+    if (!inv.dryRun &&
+        scope == ServiceScope.system &&
+        backend is SystemdBackend &&
+        SystemdBackend.isRoot() &&
+        await SystemdBackend.ensureLogLimit()) {
+      stdout.writeln('the system log is now kept under $journaldMaxUse');
+    }
     final check = await updater.check();
     stdout.writeln('${check.describe(updater.arch)} (${channel.name} channel)');
     if (!check.newer) return;
@@ -541,8 +551,6 @@ Future<void> _update(Invocation inv, ServerConfig config) async {
       );
       return;
     }
-    final backend = AutostartBackend.forPlatform();
-    final scope = await backend.installedScope(exe);
     final ok = await updater.apply(
       check,
       restart: scope == null ? null : () => backend.restart(scope),

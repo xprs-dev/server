@@ -185,13 +185,16 @@ sudo ./xprs-server-linux-$ARCH setup</pre>
   <code>xprs-server</code> into <code>/usr/local/bin</code>), creates a system
   user <code>xprs</code> for it, writes a commented configuration file to
   <code>/etc/xprs-server/config.yaml</code>, keeps its data in
-  <code>/var/lib/xprs-server</code> and starts it on port 80. Nothing else is
+  <code>/var/lib/xprs-server</code> and starts it on port 80. It also keeps
+  the system log under 1 GB (the oldest entries are trimmed first) with
+  <code>/etc/systemd/journald.conf.d/50-xprs-server.conf</code>, so a busy
+  station never fills the disk with logs. Nothing else is
   needed: the web page and the map helper are inside the program.</p></li>
   <li><p><strong>See that it runs:</strong></p>
 <pre>systemctl status xprs-server
 journalctl -u xprs-server -f      # the log, live; Ctrl+C to leave
 xprs-server maps                  # the world maps: downloading, ready or failed</pre>
-  <p>The log says <code>server: 1.1.0, X3ABCD web chat ready</code>.
+  <p>The log says <code>server: 1.1.2, X3ABCD web chat ready</code>.
   <code>X3ABCD</code> is your station's callsign, made from the station's own
   key: it is how every other station knows it.</p></li>
   <li><p><strong>Open the web chat</strong> from a phone or computer on the same

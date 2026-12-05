@@ -59,3 +59,12 @@ static file the page needs goes the same way, never to a CDN.
   maintainers, list, changes, seals, signed as the station (the profile's
   nsec, in the data dir; a `data_dir` elsewhere relaunches with it as `run`
   does). Every command is a call into the core's `XprsCollectionBook`.
+
+## Log size limit (2026-12-05)
+
+`journaldDropIn` + `renderJournaldLimit()` in `lib/autostart/systemd.dart`: the
+system install writes a journald drop-in (`SystemMaxUse=1G`) and restarts
+journald; uninstall removes it. Reuse the same pattern (own drop-in under
+`*.conf.d/`, named `50-` so admins override with a later name, removed on
+uninstall) for any other system-wide limit the server needs.
+
