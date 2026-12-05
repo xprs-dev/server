@@ -12,12 +12,17 @@ import '../config/server_config.dart';
 
 const commands = <String, String>{
   'run': 'run the server (the default)',
+  'setup':
+      'install or reconfigure the station on this machine, asking on the terminal',
+  'maps': 'show the world maps: downloaded, downloading, or failed',
   'init-config': 'write a commented config file (--config PATH, --force)',
   'print-config': 'show the options in effect and where each came from',
-  'install-service': 'start at boot (--system or --user, --dry-run)',
+  'install-service':
+      'only (re)write and start the boot service, asking nothing (--system or --user, --dry-run)',
   'uninstall-service': 'remove the boot service (--system or --user)',
   'service-status': 'show whether the boot service is running',
-  'first-run': 'seed identity, administrator and quota before first start',
+  'first-run':
+      'seed identity, owners and quota into the data directory (setup runs it)',
   'update': 'install a newer release from GitHub (--dry-run: only look)',
   'names-release':
       'free a station name whose key was lost: names-release X3ABCD',
@@ -47,14 +52,11 @@ class Invocation {
     this.arguments = const [],
     this.callsignLength,
     this.nsecFile,
-    this.adminNpub,
-    this.adminCallsign,
-    this.archiveQuotaGb,
-    this.setup = false,
+    this.owners,
+    this.quotaGb,
     this.maps,
-    this.mapsSource,
     this.mapsDir,
-    this.forceSetup = false,
+    this.replaceIdentity = false,
     this.noInput = false,
   });
 
@@ -79,17 +81,16 @@ class Invocation {
   /// The arguments of a command that takes several (collection add ...).
   final List<String> arguments;
 
-  /// First-run/setup choices. Null means "use the default" or "not given".
+  /// Setup / first-run choices. Null means "use the default" or "not given".
   final int? callsignLength;
   final String? nsecFile;
-  final String? adminNpub;
-  final String? adminCallsign;
-  final int? archiveQuotaGb;
-  final bool setup;
+
+  /// npubs given with --owner (repeatable); ['none'] clears the owners.
+  final List<String>? owners;
+  final int? quotaGb;
   final bool? maps;
-  final String? mapsSource;
   final String? mapsDir;
-  final bool forceSetup;
+  final bool replaceIdentity;
   final bool noInput;
 }
 
@@ -175,51 +176,38 @@ ArgParser buildParser() => ArgParser()
   )
   ..addOption(
     'callsign-length',
-    help: 'first-run: callsign characters to show, 2-5 (default 4)',
+    help: 'setup: callsign characters for a new station, 2-5 (default 4)',
   )
   ..addOption(
     'nsec-file',
-    help: 'first-run: read an existing station nsec from this file',
+    help:
+        'setup: use the station key in this file (never typed on the command line)',
   )
-  ..addOption(
-    'admin-npub',
-    help: 'first-run: npub of the web chat administrator',
+  ..addMultiOption(
+    'owner',
+    help:
+        'setup: an owner npub, repeatable up to 4; the first is also the web '
+        'chat administrator ("none": claimed later)',
   )
-  ..addOption(
-    'admin-callsign',
-    help: 'first-run: exact administrator callsign (default X1 + first 4)',
-  )
-  ..addOption(
-    'archive-quota-gb',
-    help: 'first-run: archive quota in GB; 0 turns it off',
-  )
-  ..addFlag(
-    'setup',
-    negatable: false,
-    help: 'install-service: run first-run before starting',
-  )
+  ..addOption('quota-gb', help: 'setup: archive quota in GB; 0 turns it off')
   ..addFlag(
     'maps',
-    help: 'install-service: install the existing map helper and share it',
+    help: 'setup: host the world maps (about 150 GB)',
     defaultsTo: null,
   )
   ..addOption(
-    'maps-source',
-    help: 'install-service: directory with the existing map tool files',
-  )
-  ..addOption(
     'maps-dir',
-    help: 'install-service: where the map files live (default /srv/maps)',
+    help: 'setup: where the maps live (default /srv/maps)',
   )
   ..addFlag(
-    'force-setup',
+    'replace-identity',
     negatable: false,
-    help: 'first-run: replace an existing station identity',
+    help: 'setup --no-input: replace an existing station identity',
   )
   ..addFlag(
     'no-input',
     negatable: false,
-    help: 'first-run: do not prompt; use defaults',
+    help: 'setup: ask nothing; flags and defaults decide',
   )
   ..addFlag('help', abbr: 'h', negatable: false);
 
@@ -310,22 +298,15 @@ Invocation parseInvocation(List<String> argv) {
   final callsignLength = r.wasParsed('callsign-length')
       ? number('callsign-length', min: 2, max: 5)
       : null;
-  final archiveQuotaGb = r.wasParsed('archive-quota-gb')
-      ? number('archive-quota-gb', min: 0)
-      : null;
+  final quotaGb = r.wasParsed('quota-gb') ? number('quota-gb', min: 0) : null;
   final maps = r['maps'] as bool?;
-  final mapsSource = r.wasParsed('maps-source')
-      ? r['maps-source'] as String
-      : null;
   final mapsDir = r.wasParsed('maps-dir') ? r['maps-dir'] as String : null;
-  if (maps == true && mapsSource == null) {
-    throw ConfigException('--maps needs --maps-source DIR');
-  }
-  if (maps == false && mapsSource != null) {
-    throw ConfigException('--no-maps and --maps-source exclude each other');
-  }
   if (mapsDir != null && !mapsDir.startsWith('/')) {
     throw ConfigException('--maps-dir must be an absolute path');
+  }
+  final owners = r.wasParsed('owner') ? r['owner'] as List<String> : null;
+  if (owners != null && owners.length > 4) {
+    throw ConfigException('at most 4 --owner');
   }
 
   return Invocation(
@@ -345,16 +326,11 @@ Invocation parseInvocation(List<String> argv) {
     arguments: takesMany ? r.rest.sublist(1) : const [],
     callsignLength: callsignLength,
     nsecFile: r.wasParsed('nsec-file') ? r['nsec-file'] as String : null,
-    adminNpub: r.wasParsed('admin-npub') ? r['admin-npub'] as String : null,
-    adminCallsign: r.wasParsed('admin-callsign')
-        ? r['admin-callsign'] as String
-        : null,
-    archiveQuotaGb: archiveQuotaGb,
-    setup: r['setup'] as bool,
+    owners: owners,
+    quotaGb: quotaGb,
     maps: maps,
-    mapsSource: mapsSource,
     mapsDir: mapsDir,
-    forceSetup: r['force-setup'] as bool,
+    replaceIdentity: r['replace-identity'] as bool,
     noInput: r['no-input'] as bool,
   );
 }

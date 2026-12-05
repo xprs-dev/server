@@ -9,8 +9,8 @@
 # `world-zN.pmtiles` name the newest. One planet at a time: the disk cannot
 # hold two, so the old planet goes when a new download starts (the cuts stay).
 #
-# Resume: the download is `<key>.part` with the build it is for in
-# `.<key>.want` (hidden: the folder is shared, and the server never
+# Resume: the download is `<key>.part` with the build it is for and its size
+# in `.<key>.want` (hidden: the folder is shared, and the server never
 # publishes a dotfile or a `.part`). Every run (monthly, at boot, after a failure) carries on from
 # the bytes already there (`curl -C -`), retrying until the size is reached.
 # A build Protomaps no longer serves is dropped for the newest one.
@@ -67,6 +67,8 @@ fi
 
 size=$(field "$key" size)
 md5=$(field "$key" md5sum)
+# The build and its size, so `xprs-server maps` can say how far it is.
+echo "$key $size" > ".$key.want"
 part="$key.part"
 have=$(stat -c %s "$part" 2>/dev/null || echo 0)
 free=$(df --output=avail -B1 . | tail -1)

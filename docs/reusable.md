@@ -25,6 +25,13 @@ the core; `../core/docs/reusable.md` lists it.
 | `tool/update_version.dart` + `lib/version.dart` | | the app's pattern: a generated constant from `pubspec.yaml`, with a test that fails when they differ |
 | `ZxNamesStore` | `lib/host/zx_names_store.dart` | the core's `NamesStore` over a zxdb key-value store (one `.zx` file, JSON rows, group commit): the shape for any small keyed table a host keeps for the core without SQLite |
 | `_namesRelease` / `_namesReleaseRequests` | `bin/xprs_server.dart` | an operator command that reaches a running service through a request file in the service's own directory, acted on by its tick: the pattern for any local-only administrative act on a sandboxed service |
+| `SetupTerm` / `TtyTerm` / `ScriptedTerm` | `lib/setup/term.dart` | a pretty terminal for any interactive command: banner, sections, aligned fields, framed cards, ✔/! marks, colour only on a real terminal (NO_COLOR, TERM=dumb), ASCII when the locale is not UTF-8; questions on /dev/tty so `curl | sh` works. `ScriptedTerm` answers from a list for tests |
+| `SetupWizard` + `SetupHost` | `lib/setup/wizard.dart` | a question flow that only talks to a terminal and a host interface, so every path is tested with scripted answers and a fake machine (test/wizard_test.dart). The shape for any further interactive command |
+| `QuotaPlan`, `diskSpaceOf`, `bytesUnder` | `lib/setup/disk.dart` | disk size and free space (`df -Pk`, Linux and macOS), and a "share of what is really available" menu: free + already own − still to come − margin |
+| `MapsStatus` / `readMapsService` | `lib/maps/maps_status.dart`, `maps_systemd.dart` | reading a background download's state from its folder (part file + a hidden state file with the expected size) plus its systemd unit and timer; one line for a person. The pattern for any long job the server runs beside itself |
+| `tool/embed_maps.dart` + `mapsFile()` | `lib/maps/maps_files.dart` | small text files (scripts, units) inside the binary as base64, with a test that fails when the generated file is stale: the program installs them itself, no download |
+| `StationState.read` | `lib/setup/station_state.dart` | what an installed station is (callsign, owners, web chat admin, quota, maps folder, port) from its files, without starting it |
+| `runFirstRun` owners | `lib/setup/first_run.dart` | seeding owners: the first npub is the web chat administrator (`WebChatApi.adminKey`), all are written to `station/admin.json` as `XprsDeviceAdmin` keeps it (its `ts` replay guard untouched) |
 
 
 ## The Reticulum gateway (`lib/http/rns_gateway.dart`)

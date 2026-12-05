@@ -1,13 +1,18 @@
 /*
- * First-run setup for an installed station.
+ * Seeding an installed station before its service starts: `xprs-server
+ * first-run`, which `xprs-server setup` runs with HOME set to the server's
+ * data directory. It asks nothing; the questions are the setup wizard's
+ * (lib/setup/wizard.dart).
  *
- * The installer calls this before the service starts, with HOME already set
- * to the server's data directory. It writes the station identity, the web
- * chat administrator, and the archive quota, so the first service start finds
- * them instead of generating a random identity of its own.
+ *  - identity: kept when there is one; an nsec file replaces it; with
+ *    neither, a new random station is created.
+ *  - owners (npubs): the first is the web chat administrator, and all of
+ *    them are the station's owners (XPRS.md 11.9: they administer it from
+ *    their own phone, the Devices wapp). The same file the station writes
+ *    when an owner is added on the wire (station/admin.json).
+ *  - archive quota in GB (0 turns it off).
  *
- * No nsec ever reaches argv or a log. An imported key is read from a file
- * (automation) or /dev/tty with echo off (interactive).
+ * No nsec ever reaches argv or a log: an imported key is read from a file.
  */
 import 'dart:convert';
 import 'dart:io';
@@ -30,8 +35,8 @@ class FirstRunException implements Exception {
   String toString() => message;
 }
 
-typedef FirstRunAsk = String? Function(String prompt, {bool secret});
-typedef FirstRunSay = void Function(String line);
+/// At most this many owners (XPRS.md 11.9 `owner:` holds four).
+const int kMaxOwners = 4;
 
 class FirstRunOptions {
   const FirstRunOptions({
@@ -39,11 +44,8 @@ class FirstRunOptions {
     this.nickname,
     this.callsignLength,
     this.nsecFile,
-    this.adminNpub,
-    this.adminCallsign,
+    this.owners,
     this.archiveQuotaGb,
-    this.force = false,
-    this.interactive = true,
   });
 
   /// The server's own HOME. Null: the process HOME (the installer sets it).
@@ -53,37 +55,85 @@ class FirstRunOptions {
   final String? nickname;
   final int? callsignLength;
 
-  /// Read an existing station nsec from this file. Never from argv.
+  /// Replace the station identity with the nsec in this file.
   final String? nsecFile;
-  final String? adminNpub;
-  final String? adminCallsign;
+
+  /// The owners' npubs, first is the web chat administrator. Null: leave
+  /// the owners as they are; empty: no owner (claimed later).
+  final List<String>? owners;
   final int? archiveQuotaGb;
-  final bool force;
-  final bool interactive;
 }
 
 class FirstRunResult {
   const FirstRunResult({
     required this.callsign,
-    this.adminCall,
+    this.owners = const [],
     this.archiveQuotaGb,
   });
 
   final String callsign;
-  final String? adminCall;
+  final List<String> owners;
   final int? archiveQuotaGb;
+}
+
+/// One owner: the npub given, its key and the callsign it goes by.
+class Owner {
+  Owner._(this.npub, this.keyHex, this.callsign);
+
+  final String npub;
+  final String keyHex;
+
+  /// The person's X1 callsign (X1 + the first four after npub1).
+  final String callsign;
+
+  /// Null when [text] is not an npub (a `nostr:` prefix is allowed).
+  static Owner? parse(String text) {
+    var t = text.trim();
+    if (t.startsWith('nostr:')) t = t.substring(6);
+    if (!NostrKeyGenerator.isValidNpub(t)) return null;
+    final key = NostrCrypto.decodeNpub(t).toLowerCase();
+    return Owner._(t, key, NostrKeyGenerator.deriveCallsign(t));
+  }
+}
+
+/// The station's callsign for [nsec] (X3 + the first [length] after npub1).
+String stationCallsignOf(String nsec, {int? length}) {
+  final npub = NostrKeyGenerator.derivePublicKey(nsec);
+  if (npub == null) throw FirstRunException('that is not a valid nsec');
+  return NostrKeyGenerator.deriveStationCallsign(
+    npub,
+    length: length ?? NostrCrypto.kDefaultCallsignLength,
+  );
 }
 
 Future<FirstRunResult> runFirstRun(
   FirstRunOptions o, {
-  FirstRunAsk? ask,
-  FirstRunSay? say,
+  void Function(String line)? say,
 }) async {
   final home = o.home ?? Platform.environment['HOME'] ?? '.';
   final out = say ?? (line) => stdout.writeln(line);
+  final length = o.callsignLength ?? NostrCrypto.kDefaultCallsignLength;
+  if (length < NostrCrypto.kMinCallsignLength ||
+      length > NostrCrypto.kMaxCallsignLength) {
+    throw FirstRunException(
+      'callsign length must be '
+      '${NostrCrypto.kMinCallsignLength}-${NostrCrypto.kMaxCallsignLength}',
+    );
+  }
+  final owners = <Owner>[
+    for (final n in o.owners ?? const <String>[])
+      Owner.parse(n) ?? (throw FirstRunException('$n is not an npub')),
+  ];
+  if (owners.length > kMaxOwners) {
+    throw FirstRunException('at most $kMaxOwners owners');
+  }
+  if (o.archiveQuotaGb != null && o.archiveQuotaGb! < 0) {
+    throw FirstRunException('archive quota cannot be negative');
+  }
 
   await initStorageRoot();
-  setStorageRootForTest('$home/.local/share/xprs');
+  final root = '$home/.local/share/xprs';
+  setStorageRootForTest(root);
 
   final store = await FileKeyValueStore.open(settingsPathFor(home));
   CoreHost.openPreferences = () async => store;
@@ -92,25 +142,50 @@ Future<FirstRunResult> runFirstRun(
 
   final existing = ProfileService.instance.activeProfile;
   IwiProfile profile;
-  if (existing != null && !o.force && o.nsecFile == null) {
-    profile = existing;
-    out('Keeping station identity ${profile.callsign}.');
-  } else {
-    if (existing != null) {
+  if (o.nsecFile != null) {
+    final nsec = _readNsec(o.nsecFile!);
+    profile = ProfileService.instance.buildFromNsec(
+      nsec,
+      nickname: o.nickname ?? '',
+      kind: CallsignKind.station,
+      callsignLength: length,
+    );
+    if (existing != null && existing.npub == profile.npub) {
+      out('Keeping station identity ${existing.callsign}.');
+      profile = existing;
+    } else {
       for (final p in List<IwiProfile>.of(ProfileService.instance.profiles)) {
         await ProfileService.instance.delete(p.id);
       }
+      await ProfileService.instance.saveAndActivate(profile, encrypt: false);
+      out('Station identity ${profile.callsign} set.');
     }
-    profile = await _chooseIdentity(o, ask, out);
+  } else if (existing != null) {
+    profile = existing;
+    out('Keeping station identity ${profile.callsign}.');
+  } else {
+    final keys = NostrKeyGenerator.generateKeyPair(callsignLength: length);
+    profile = ProfileService.instance.buildFromNsec(
+      keys.nsec,
+      nickname: o.nickname ?? '',
+      kind: CallsignKind.station,
+      callsignLength: length,
+    );
     await ProfileService.instance.saveAndActivate(profile, encrypt: false);
     out('Station identity ${profile.callsign} created.');
   }
 
-  final adminCall = await _seedAdmin(store, o, out);
+  if (o.owners != null) {
+    await _seedOwners(store, root, owners);
+    out(
+      owners.isEmpty
+          ? 'No owner: the first local visitor can claim the web chat.'
+          : 'Owner${owners.length > 1 ? 's' : ''}: '
+                '${owners.map((w) => w.callsign).join(', ')}.',
+    );
+  }
+
   if (o.archiveQuotaGb != null) {
-    if (o.archiveQuotaGb! < 0) {
-      throw FirstRunException('archive quota cannot be negative');
-    }
     final prefs = await PreferencesService.instance();
     prefs.archiveQuotaGb = o.archiveQuotaGb!;
     out(
@@ -121,215 +196,56 @@ Future<FirstRunResult> runFirstRun(
 
   return FirstRunResult(
     callsign: profile.callsign,
-    adminCall: adminCall,
+    owners: [for (final w in owners) w.callsign],
     archiveQuotaGb: o.archiveQuotaGb,
   );
 }
 
-Future<IwiProfile> _chooseIdentity(
-  FirstRunOptions o,
-  FirstRunAsk? ask,
-  FirstRunSay out,
-) async {
-  if (o.nsecFile != null) {
-    return _importIdentity(o, ask, out);
-  }
-
-  final length = o.callsignLength ?? NostrCrypto.kDefaultCallsignLength;
-  _checkLength(length);
-
-  if (!o.interactive || ask == null) {
-    return _stationPreview(length, o.nickname);
-  }
-
-  while (true) {
-    final p = _stationPreview(length, o.nickname);
-    out('');
-    out('Station callsign: ${p.callsign}');
-    final a = ask('[Enter] keep   [r] another   [i] import nsec: ');
-    if (a == null) {
-      throw FirstRunException(
-        'cannot read the terminal; use --no-input to accept the default '
-        'station identity',
-      );
-    }
-    final v = a.trim().toLowerCase();
-    if (v.isEmpty) return p;
-    if (v == 'r') continue;
-    if (v == 'i') return _importIdentity(o, ask, out);
-    out('Type Enter to keep, r for another, or i to import.');
-  }
-}
-
-IwiProfile _stationPreview(int length, String? nickname) {
-  final keys = NostrKeyGenerator.generateKeyPair(callsignLength: length);
-  return ProfileService.instance.buildFromNsec(
-    keys.nsec,
-    nickname: nickname ?? '',
-    kind: CallsignKind.station,
-    callsignLength: length,
-  );
-}
-
-Future<IwiProfile> _importIdentity(
-  FirstRunOptions o,
-  FirstRunAsk? ask,
-  FirstRunSay out,
-) async {
-  var nsec = '';
-  if (o.nsecFile != null) {
-    try {
-      nsec = File(o.nsecFile!).readAsStringSync().trim();
-    } on FileSystemException catch (e) {
-      throw FirstRunException('cannot read ${o.nsecFile}: ${e.message}');
-    }
-  } else if (o.interactive && ask != null) {
-    final a = ask('Station nsec (hidden): ', secret: true);
-    nsec = (a ?? '').trim();
-  }
-  if (nsec.isEmpty) {
-    throw FirstRunException('no station nsec supplied');
+String _readNsec(String path) {
+  final String nsec;
+  try {
+    nsec = File(path).readAsStringSync().trim();
+  } on FileSystemException catch (e) {
+    throw FirstRunException('cannot read $path: ${e.message}');
   }
   if (!NostrKeyGenerator.isValidNsec(nsec)) {
-    throw FirstRunException('that is not a valid nsec');
+    throw FirstRunException('$path does not hold a valid nsec');
   }
-
-  final length = o.callsignLength ?? _askLength(ask);
-  _checkLength(length);
-  final profile = ProfileService.instance.buildFromNsec(
-    nsec,
-    nickname: o.nickname ?? '',
-    kind: CallsignKind.station,
-    callsignLength: length,
-  );
-  out('Imported station callsign: ${profile.callsign}');
-  return profile;
+  return nsec;
 }
 
-int _askLength(FirstRunAsk? ask) {
-  if (ask == null) return NostrCrypto.kDefaultCallsignLength;
-  final a = ask(
-    'Callsign length 2-5 [${NostrCrypto.kDefaultCallsignLength}]: ',
-  );
-  final s = (a ?? '').trim();
-  if (s.isEmpty) return NostrCrypto.kDefaultCallsignLength;
-  final n = int.tryParse(s);
-  if (n == null) {
-    throw FirstRunException('callsign length must be a number 2-5');
-  }
-  return n;
-}
-
-void _checkLength(int length) {
-  if (length < NostrCrypto.kMinCallsignLength ||
-      length > NostrCrypto.kMaxCallsignLength) {
-    throw FirstRunException(
-      'callsign length must be '
-      '${NostrCrypto.kMinCallsignLength}-${NostrCrypto.kMaxCallsignLength}',
-    );
-  }
-}
-
-Future<String?> _seedAdmin(
+/// The web chat administrator (the first owner) and the station's owners
+/// (all of them). An empty list clears both: the station is claimed later.
+Future<void> _seedOwners(
   FileKeyValueStore store,
-  FirstRunOptions o,
-  FirstRunSay out,
+  String root,
+  List<Owner> owners,
 ) async {
-  final npub = (o.adminNpub ?? '').trim();
-  if (npub.isEmpty) return null;
-  if (!NostrKeyGenerator.isValidNpub(npub)) {
-    throw FirstRunException('administrator is not a valid npub');
-  }
-
-  final key = NostrCrypto.decodeNpub(npub).toLowerCase();
-  final call = (o.adminCallsign ?? NostrKeyGenerator.deriveCallsign(npub))
-      .trim()
-      .toUpperCase();
-  if (!NostrCrypto.callsignMatchesKey(call, key)) {
-    throw FirstRunException(
-      'administrator callsign $call does not match that npub',
+  if (owners.isEmpty) {
+    await store.remove(WebChatApi.adminKey);
+  } else {
+    final first = owners.first;
+    await store.setString(
+      WebChatApi.adminKey,
+      jsonEncode({
+        'call': NostrCrypto.bareCallsign(first.callsign),
+        'key': first.keyHex,
+      }),
     );
   }
-  final bare = NostrCrypto.bareCallsign(call);
-  await store.setString(
-    WebChatApi.adminKey,
-    jsonEncode({'call': bare, 'key': key}),
-  );
-  out('Web chat administrator: $bare.');
-  return bare;
-}
 
-/// Ask on the controlling terminal, never on stdin: the installer may be
-/// running from `curl | sh`, where stdin is the script.
-class Tty {
-  static bool get available {
-    if (stdin.hasTerminal) return true;
-    if (!Platform.isLinux) return false;
+  // The station's own record of who administers it (XprsDeviceAdmin keeps
+  // the same file; `ts` is its replay guard and stays as it was).
+  final f = File('$root/station/admin.json');
+  Map<String, dynamic> j = {};
+  if (f.existsSync()) {
     try {
-      final f = File('/dev/tty').openSync(mode: FileMode.read);
-      f.closeSync();
-      return true;
-    } on FileSystemException {
-      return false;
-    }
-  }
-
-  static String? ask(String prompt, {bool secret = false}) {
-    final useStdin = stdin.hasTerminal;
-    if (!useStdin && !available) return null;
-    if (secret) _stty(['-echo']);
-    try {
-      _write(prompt);
-      if (useStdin) {
-        try {
-          return stdin.readLineSync();
-        } on StdinException {
-          return null;
-        }
-      }
-      final f = File('/dev/tty').openSync(mode: FileMode.read);
-      try {
-        final bytes = <int>[];
-        while (true) {
-          final b = f.readByteSync();
-          if (b == -1) return null;
-          if (b == 10) break;
-          if (b != 13) bytes.add(b);
-        }
-        return utf8.decode(bytes, allowMalformed: true);
-      } finally {
-        f.closeSync();
-      }
-    } on FileSystemException {
-      return null;
-    } finally {
-      if (secret) _stty(['echo']);
-    }
-  }
-
-  static void _write(String prompt) {
-    if (stdin.hasTerminal) {
-      stdout.write(prompt);
-      return;
-    }
-    try {
-      final out = File('/dev/tty').openSync(mode: FileMode.writeOnly);
-      try {
-        out.writeFromSync(utf8.encode(prompt));
-        out.flushSync();
-      } finally {
-        out.closeSync();
-      }
-    } on FileSystemException {
-      stdout.write(prompt);
-    }
-  }
-
-  static void _stty(List<String> args) {
-    try {
-      Process.runSync('stty', ['-F', '/dev/tty', ...args]);
+      j = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
     } catch (_) {
-      // A terminal that cannot change echo is not a reason to fail setup.
+      j = {};
     }
   }
+  j['owners'] = [for (final w in owners) w.callsign];
+  await f.parent.create(recursive: true);
+  await f.writeAsString(const JsonEncoder.withIndent('  ').convert(j));
 }

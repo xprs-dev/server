@@ -111,10 +111,10 @@ dart compile exe bin/xprs_server.dart \
     sha256sum xprs-server-linux-x64 > xprs-server-linux-x64.sha256 ||
     shasum -a 256 xprs-server-linux-x64 > xprs-server-linux-x64.sha256; } )
 
+# The real script, with the program it would download given directly.
 cp docs/install.sh "$TEST_DIR/install-local.sh"
-sed -i "s|^BASE=.*|BASE=\"file://$TEST_DIR/release\"|" \
-  "$TEST_DIR/install-local.sh"
 chmod +x "$TEST_DIR/install-local.sh"
+export XPRS_INSTALL_BIN="$TEST_DIR/release/xprs-server-linux-x64"
 : > "$MARKER"
 
 wait_active() {
@@ -159,9 +159,9 @@ api_call=$(printf '%s\n' "$api" |
   err "API station $api_call does not match $first_call"
 
 say ""
-say "=== re-run: keep identity, set administrator and quota ==="
+say "=== re-run: keep identity, set owner and quota ==="
 sh "$TEST_DIR/install-local.sh" --user --version "$MODEL" \
-  --no-input --no-maps --admin-npub "$NPUB" --quota-gb 4
+  --no-input --no-maps --owner "$NPUB" --quota-gb 4
 
 wait_active || err "service did not become active after re-run"
 second_call=$(callsign)
@@ -170,12 +170,14 @@ second_call=$(callsign)
 grep -Eq '"archive.quotaGb"[[:space:]]*:[[:space:]]*4([^0-9]|$)' \
   "$settings_file" || err "quota was not set to 4"
 grep -q 'X1PY6R' "$settings_file" ||
-  err "administrator X1PY6R was not written"
+  err "web chat administrator X1PY6R was not written"
+grep -q 'X1PY6R' "$DATA/.local/share/xprs/station/admin.json" ||
+  err "owner X1PY6R was not written to station/admin.json"
 
 say ""
 say "TEST PASSED"
 say "  station:       $first_call"
-say "  administrator: X1PY6R"
+say "  owner:         X1PY6R"
 say "  quota:         4 GB"
 say "  web:           http://127.0.0.1:8080/api/services"
 say "  service:       systemctl --user status xprs-server"

@@ -26,10 +26,9 @@ class ServiceOptions {
     required this.exePath,
     this.configPath,
     this.dryRun = false,
-    this.setup = false,
-    this.setupArgs = const [],
-    this.mapsSource,
+    this.seedArgs,
     this.mapsDir,
+    this.startMaps = false,
   });
 
   final ServiceScope scope;
@@ -41,15 +40,16 @@ class ServiceOptions {
   final String? configPath;
   final bool dryRun;
 
-  /// Run `first-run` before the service starts.
-  final bool setup;
+  /// `first-run` flags to seed the station with before it starts (identity,
+  /// owners, quota). Null: nothing to seed, the service only restarts.
+  final List<String>? seedArgs;
 
-  /// Extra first-run flags (callsign, nsec file, administrator, quota...).
-  final List<String> setupArgs;
-
-  /// Existing map helper files to install, and where the maps live.
-  final String? mapsSource;
+  /// Install the map helper (from the program itself) for this folder and
+  /// share it. Null: no maps.
   final String? mapsDir;
+
+  /// Start the map download now instead of at the next timer run.
+  final bool startMaps;
 }
 
 class ServiceStep {

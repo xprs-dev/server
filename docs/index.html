@@ -128,77 +128,86 @@ network, no app needed.</p>
 
 <h2 id="install"><a href="#install">Install</a></h2>
 <ol class="steps">
-  <li><p><strong>Install it with one command.</strong> It downloads the binary
-  for this machine, checks its sha256, asks the first-run questions, and
-  starts it at boot:</p>
+  <li><p><strong>Install it with one command:</strong></p>
 <pre>curl -fsSL https://xprs.dev/server/install.sh | sudo sh</pre>
-  <p>To read the script before running it:</p>
+  <p>The script only fetches the program for this machine from GitHub and
+  checks its sha256. The program then sets itself up
+  (<code>xprs-server setup</code>), asking on the terminal:</p>
+  <ul>
+    <li><strong>Station identity.</strong> A random X3 callsign: Enter takes
+    it, <code>r</code> shows another, <code>i</code> imports a station key
+    (nsec) you already have.</li>
+    <li><strong>Owner.</strong> Paste your npub (XPRS app: Profile, Share). The
+    owner is the web chat's administrator and runs the station from their own
+    phone, in the Devices app. Up to four, separated by spaces. Enter leaves it
+    to the first person who opens Administration on the station's network.</li>
+    <li><strong>World maps.</strong> The web chat's map, served by the station
+    itself: the Protomaps planet (about 140 GB, fetched in the background and
+    renewed monthly) and world maps at zoom 6, 8 and 10. The download starts as
+    soon as setup ends.</li>
+    <li><strong>Archive quota.</strong> It shows the disk, what the maps still
+    need and the 10 GB kept for the system, and offers 95%, 90% (suggested) or
+    75% of the rest, an amount in GB, or off.</li>
+  </ul>
+  <p>It shows what it is about to do, does it, and ends with the station's
+  callsign, its web address, the owner, the quota and how far the maps are.</p>
+  <p><strong>Running it again</strong> shows the station as it is and keeps
+  everything unless you choose to change something: the owner, the quota, the
+  maps. Replacing the station's identity needs its callsign typed back. Once
+  installed, <code>sudo xprs-server setup</code> does the same without the
+  download.</p>
+  <p>To read the script first:</p>
 <pre>curl -fsSL https://xprs.dev/server/install.sh -o install.sh
 less install.sh
 sudo sh install.sh</pre>
-  <p>This installs a system service on port 80. On a first install it asks on
-  the terminal for the station identity (a random X3 callsign; <code>r</code>
-  for another, <code>i</code> to import an nsec), the web chat administrator
-  npub, the archive quota, and whether to share the existing map files. Enter
-  keeps each default. With no terminal on a first install it uses safe
-  defaults: a random station, no administrator (the first local visitor can
-  claim it), 60% of the free space, and no maps. With maps, it reserves 150 GB
-  for the Protomaps planet before taking 60% of the rest. An interactive
-  re-run asks again by default and replaces its station identity. Pass
-  <code>--keep-setup</code> to keep the identity, administrator, quota and maps
-  instead. A re-run with no terminal keeps the existing station.</p>
-  <p>For a service of your own user on port 8080, with no root, use
+  <p>For a service of your own user on port 8080, with no root:
   <code>curl -fsSL https://xprs.dev/server/install.sh | sh -s -- --user</code>.
-  The script also takes <code>--beta</code>, <code>--version TAG</code>,
-  <code>--dry-run</code>, and the setup flags <code>--no-input</code>,
-  <code>--nsec-file FILE</code>, <code>--callsign-length N</code>,
-  <code>--admin-npub NPUB</code>, <code>--admin-callsign C</code>,
-  <code>--quota-gb N</code>, <code>--maps</code>, <code>--no-maps</code>,
-  <code>--maps-dir DIR</code>, <code>--force-setup</code> and
-  <code>--keep-setup</code>. To remove it
-  later, see <a href="#uninstall">Uninstall</a>.</p></li>
+  The script takes <code>--beta</code>, <code>--version TAG</code> and
+  <code>--uninstall</code>; everything else goes to <code>setup</code>:
+  <code>--no-input</code> (ask nothing; an existing station is kept),
+  <code>--owner NPUB</code>, <code>--quota-gb N</code>, <code>--maps</code> or
+  <code>--no-maps</code>, <code>--maps-dir DIR</code>,
+  <code>--nsec-file FILE</code>, <code>--callsign-length N</code> and
+  <code>--dry-run</code>. To remove it later, see
+  <a href="#uninstall">Uninstall</a>.</p></li>
   <li><p><strong>Or install by hand.</strong> Download the program for this
   machine from the
   <a href="https://github.com/xprs-dev/server/releases/latest">latest release</a>,
-  check it arrived whole, and start it as a service:</p>
+  check it arrived whole, and run its setup:</p>
 <pre># arm64 on a Raspberry Pi, x64 on a PC
 ARCH=arm64
 wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH
 wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH.sha256
 sha256sum -c xprs-server-linux-$ARCH.sha256
 chmod +x xprs-server-linux-$ARCH
-sudo ./xprs-server-linux-$ARCH install-service --setup</pre>
-  <p>This copies the program to <code>/opt/xprs-server</code>, creates a
-  system user <code>xprs</code> for it, writes a commented configuration file
-  to <code>/etc/xprs-server/config.yaml</code>, keeps its data in
-  <code>/var/lib/xprs-server</code>, asks the setup questions, and starts it on
-  port 80. Without <code>--setup</code> the service makes a random station and
-  the first local visitor can claim the web chat. Nothing else is needed: the
-  web page is inside the program.</p>
-  <p>The maps option does not add a second server. It installs the existing
-  <code>tool/maps_monthly.sh</code>, <code>tool/pmtiles_zoom_cut.py</code> and
-  their systemd timer, then shares the map directory as an XPRS folder. The
-  first timer run downloads the Protomaps planet.</p></li>
+sudo ./xprs-server-linux-$ARCH setup</pre>
+  <p>Setup copies the program to <code>/opt/xprs-server</code> (and links
+  <code>xprs-server</code> into <code>/usr/local/bin</code>), creates a system
+  user <code>xprs</code> for it, writes a commented configuration file to
+  <code>/etc/xprs-server/config.yaml</code>, keeps its data in
+  <code>/var/lib/xprs-server</code> and starts it on port 80. Nothing else is
+  needed: the web page and the map helper are inside the program.</p></li>
   <li><p><strong>See that it runs:</strong></p>
 <pre>systemctl status xprs-server
-journalctl -u xprs-server -f      # the log, live; Ctrl+C to leave</pre>
-  <p>The log says <code>server: 1.0.0, X3ABCD web chat ready</code>.
-  <code>X3ABCD</code> is your station's callsign: it was made from the
-  station's own key the first time it started, and it is how every other
-  station knows it.</p></li>
+journalctl -u xprs-server -f      # the log, live; Ctrl+C to leave
+xprs-server maps                  # the world maps: downloading, ready or failed</pre>
+  <p>The log says <code>server: 1.1.0, X3ABCD web chat ready</code>.
+  <code>X3ABCD</code> is your station's callsign, made from the station's own
+  key: it is how every other station knows it.</p></li>
   <li><p><strong>Open the web chat</strong> from a phone or computer on the same
-  network: <code>http://</code> followed by the machine's address, for example
-  <code>http://192.168.1.50/</code>. <code>hostname -I</code> on the machine
-  prints its address.</p></li>
+  network, at the address setup showed, for example
+  <code>http://192.168.1.50/</code>.</p></li>
 </ol>
 
 <h2 id="admin"><a href="#admin">Become its administrator</a></h2>
-<p>If you gave an npub during setup, that key is already the administrator.
-Otherwise the first person who opens <strong>Administration</strong> from the
-menu (&#9776;), on the station's own network, can claim it. From then on only
-that person changes its settings: who may post, how far messages travel, the
+<p>If you gave your npub as the owner during setup, you already are: open
+<strong>Administration</strong> from the menu (&#9776;) in the web chat, and
+the station appears in your phone's Devices app. Otherwise the first person who
+opens Administration on the station's own network can claim it. From then on
+only the owner changes its settings: who may post, how far messages travel, the
 look of the page, and whether it updates itself. Claim it before you open the
-station to the internet; a claim from the internet is refused anyway.</p>
+station to the internet; a claim from the internet is refused anyway. To
+change the owner later: <code>sudo xprs-server setup</code>.</p>
 
 <h2 id="router"><a href="#router">Reach it from the internet</a></h2>
 <p>At home, every device shares one internet address: the router's. When

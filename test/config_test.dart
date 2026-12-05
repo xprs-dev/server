@@ -332,76 +332,55 @@ void main() {
       expect(i.configPath, '/c.yaml');
     });
 
-    test('first-run flags are parsed and conflicting maps flags fail', () {
+    test('setup flags are parsed; bad values fail', () {
       final i = parseInvocation([
-        'first-run',
+        'setup',
         '--no-input',
         '--callsign-length',
         '3',
         '--nsec-file',
         '/k.nsec',
-        '--admin-npub',
-        'npub1x',
-        '--admin-callsign',
-        'X1ABCD',
-        '--archive-quota-gb',
+        '--owner',
+        'npub1a',
+        '--owner',
+        'npub1b',
+        '--quota-gb',
         '12',
-        '--force-setup',
+        '--maps',
+        '--maps-dir',
+        '/srv/maps',
+        '--replace-identity',
       ]);
-      expect(i.command, 'first-run');
+      expect(i.command, 'setup');
       expect(i.noInput, isTrue);
       expect(i.callsignLength, 3);
       expect(i.nsecFile, '/k.nsec');
-      expect(i.adminNpub, 'npub1x');
-      expect(i.adminCallsign, 'X1ABCD');
-      expect(i.archiveQuotaGb, 12);
-      expect(i.forceSetup, isTrue);
+      expect(i.owners, ['npub1a', 'npub1b']);
+      expect(i.quotaGb, 12);
+      expect(i.maps, isTrue);
+      expect(i.mapsDir, '/srv/maps');
+      expect(i.replaceIdentity, isTrue);
 
-      final s = parseInvocation([
-        'install-service',
-        '--user',
-        '--setup',
-        '--maps',
-        '--maps-source',
-        '/src',
-        '--maps-dir',
-        '/srv/maps',
-      ]);
-      expect(s.setup, isTrue);
-      expect(s.maps, isTrue);
-      expect(s.mapsSource, '/src');
-      expect(s.mapsDir, '/srv/maps');
-
-      expect(parseInvocation(['install-service', '--no-maps']).maps, isFalse);
+      expect(parseInvocation(['setup', '--no-maps']).maps, isFalse);
+      expect(parseInvocation(['setup']).maps, isNull);
+      expect(parseInvocation(['setup']).owners, isNull);
+      expect(parseInvocation(['maps']).command, 'maps');
       expect(
         () => parseInvocation(['first-run', '--callsign-length', '6']),
         throwsA(isA<ConfigException>()),
       );
       expect(
-        () => parseInvocation(['first-run', '--archive-quota-gb', '-1']),
+        () => parseInvocation(['setup', '--quota-gb', '-1']),
         throwsA(isA<ConfigException>()),
       );
       expect(
-        () => parseInvocation(['install-service', '--maps']),
-        throwsA(isA<ConfigException>()),
-      );
-      expect(
-        () => parseInvocation([
-          'install-service',
-          '--no-maps',
-          '--maps-source',
-          '/src',
-        ]),
+        () => parseInvocation(['setup', '--maps-dir', 'maps']),
         throwsA(isA<ConfigException>()),
       );
       expect(
         () => parseInvocation([
-          'install-service',
-          '--maps',
-          '--maps-source',
-          '/src',
-          '--maps-dir',
-          'maps',
+          'setup',
+          for (var n = 0; n < 5; n++) ...['--owner', 'npub1x$n'],
         ]),
         throwsA(isA<ConfigException>()),
       );
@@ -496,35 +475,48 @@ void main() {
       expect(usr, contains('ExecStart="/home/a b/maps/bin/maps_monthly.sh"'));
     });
 
-    test('dry run with setup and maps lists those steps in order', () async {
+    test('dry run with seeding and maps lists those steps in order', () async {
       final steps = await SystemdBackend().installSteps(
         const ServiceOptions(
           scope: ServiceScope.user,
           exePath: '/x/xprs-server',
           dryRun: true,
-          setup: true,
-          setupArgs: ['--no-input'],
-          mapsSource: '/src/maps',
+          seedArgs: ['--quota-gb', '5'],
           mapsDir: '/maps',
+          startMaps: true,
         ),
       );
       final d = steps.map((s) => s.description).toList();
       final maps = d.indexWhere(
-        (x) => x.contains('install the existing maps helper in /maps'),
+        (x) => x.contains('install the map helper in /maps/bin'),
       );
       final unit = d.indexWhere((x) => x.contains('write /'));
       final stop = d.indexWhere(
         (x) => x.contains('stop the running service before seeding'),
       );
       final seed = d.indexWhere((x) => x.contains('seed the station identity'));
+      final start = d.indexWhere(
+        (x) => x.contains('start the map download now'),
+      );
       expect(maps, isNonNegative);
       expect(seed, isNonNegative);
       expect(unit, isNonNegative);
       expect(stop, isNonNegative);
-      expect(d.any((x) => x.contains('write /maps')), isFalse);
+      expect(start, greaterThan(d.indexWhere((x) => x.contains('maps timer'))));
       expect(maps, lessThan(seed));
       expect(stop, lessThan(seed));
       expect(seed, lessThan(d.indexWhere((x) => x.contains('enable at boot'))));
+
+      final plain = await SystemdBackend().installSteps(
+        const ServiceOptions(
+          scope: ServiceScope.user,
+          exePath: '/x/xprs-server',
+          dryRun: true,
+        ),
+      );
+      final p = plain.map((s) => s.description).join('\n');
+      expect(p, isNot(contains('seed')));
+      expect(p, isNot(contains('map')));
     });
 
     test('dry run lists steps and touches nothing', () async {

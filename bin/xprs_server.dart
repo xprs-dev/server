@@ -3,8 +3,8 @@
  *
  *   xprs-server [command] [options]       (xprs-server --help)
  *
- * Commands: run (default), init-config, print-config, install-service,
- * uninstall-service, service-status, update. Options come from the command line, a
+ * Commands: run (default), setup, maps, init-config, print-config,
+ * install-service, uninstall-service, service-status, update. Options come from the command line, a
  * YAML config file and built-in defaults, in that order (lib/config).
  *
  * The core keeps its files under $HOME/.local/share/xprs (storage_paths.dart),
@@ -42,7 +42,12 @@ import 'package:xprs_server/cli/collection_cli.dart';
 import 'package:xprs_server/config/server_config.dart';
 import 'package:xprs_server/host/file_key_value_store.dart';
 import 'package:xprs_server/host/paths.dart';
+import 'package:xprs_server/maps/maps_status.dart';
+import 'package:xprs_server/maps/maps_systemd.dart';
 import 'package:xprs_server/setup/first_run.dart';
+import 'package:xprs_server/setup/setup_host.dart';
+import 'package:xprs_server/setup/term.dart';
+import 'package:xprs_server/setup/wizard.dart';
 import 'package:xprs_server/host/zx_names_store.dart';
 import 'package:xprs_core/src/services/station/station_web_server_io.dart';
 import 'package:xprs_server/autostart/systemd.dart';
@@ -113,6 +118,10 @@ Future<void> _main(List<String> argv) async {
   }
 
   switch (inv.command) {
+    case 'setup':
+      return _setup(inv);
+    case 'maps':
+      return _maps(inv);
     case 'init-config':
       return _initConfig(inv);
     case 'install-service':
@@ -165,20 +174,123 @@ Future<void> _firstRun(
     exit(await _relaunch(dataDir, argv, configPath));
   }
 
-  final interactive = !inv.noInput && Tty.available;
+  final owners = inv.owners;
   await runFirstRun(
     FirstRunOptions(
       nickname: config.nickname,
       callsignLength: inv.callsignLength,
       nsecFile: inv.nsecFile,
-      adminNpub: inv.adminNpub,
-      adminCallsign: inv.adminCallsign,
-      archiveQuotaGb: inv.archiveQuotaGb,
-      force: inv.forceSetup,
-      interactive: interactive,
+      owners: owners == null
+          ? null
+          : (owners.length == 1 && owners.first.toLowerCase() == 'none')
+          ? const []
+          : owners,
+      archiveQuotaGb: inv.quotaGb,
     ),
-    ask: interactive ? Tty.ask : null,
   );
+}
+
+/// `xprs-server setup`: the installer's questions and the install itself
+/// (lib/setup/wizard.dart). The one-line installer downloads the program and
+/// runs this.
+Future<void> _setup(Invocation inv) async {
+  final scope = inv.scope ?? ServiceScope.system;
+  final term = TtyTerm(interactive: !inv.noInput && !inv.dryRun ? null : false);
+  final wizard = SetupWizard(
+    term,
+    SystemSetupHost(
+      exePath: Platform.resolvedExecutable,
+      configPath: inv.configPath,
+    ),
+    version: kServerVersion,
+  );
+  if (scope == ServiceScope.system && !inv.dryRun && !_isRoot()) {
+    throw ServiceException(
+      'setting up the system service needs root: '
+      'sudo ${Platform.resolvedExecutable} setup   (or --user for your own)',
+    );
+  }
+  if (SystemdBackend.isDartVm(Platform.resolvedExecutable) && !inv.dryRun) {
+    throw ServiceException(
+      'this is the Dart VM, not the compiled server: '
+      'dart compile exe bin/xprs_server.dart -o build/xprs-server, '
+      'then sudo ./build/xprs-server setup',
+    );
+  }
+  await wizard.run(
+    SetupRequest(
+      scope: scope,
+      noInput: inv.noInput,
+      dryRun: inv.dryRun,
+      nsecFile: inv.nsecFile == null ? null : File(inv.nsecFile!).absolute.path,
+      callsignLength: inv.callsignLength,
+      owners: inv.owners,
+      quotaGb: inv.quotaGb,
+      maps: inv.maps,
+      mapsDir: inv.mapsDir,
+      replaceIdentity: inv.replaceIdentity,
+    ),
+  );
+}
+
+bool _isRoot() {
+  final r = Process.runSync('id', ['-u']);
+  return r.exitCode == 0 && (r.stdout as String).trim() == '0';
+}
+
+/// `xprs-server maps`: the world maps folder and the timer that fills it.
+Future<void> _maps(Invocation inv) async {
+  final scope = mapsTimerScope();
+  var dir = inv.mapsDir;
+  if (dir == null) {
+    final cfgPath = findConfigFile(explicit: inv.configPath);
+    if (cfgPath != null) {
+      try {
+        final c = ServerConfig.resolve(
+          file: loadConfigFile(cfgPath),
+          fileName: cfgPath,
+          cli: const {},
+        );
+        for (final d in c.shareDirs) {
+          if (File('$d/bin/maps_monthly.sh').existsSync() ||
+              File('$d/planet.pmtiles').existsSync()) {
+            dir = d;
+            break;
+          }
+        }
+      } on ConfigException {
+        dir = null;
+      }
+    }
+  }
+  dir ??= scope == ServiceScope.user
+      ? '${Platform.environment['HOME']}/.local/share/xprs-server/maps'
+      : '/srv/maps';
+  final m = MapsStatus.read(dir);
+  final s = await readMapsService(scope);
+  stdout.writeln('World maps in $dir');
+  stdout.writeln('  ${m.summary(service: s)}');
+  if (m.planet != null) {
+    stdout.writeln(
+      '  ${m.planet!.name.padRight(28)} ${MapsStatus.gb(m.planet!.bytes)}',
+    );
+  }
+  for (final c in m.cuts) {
+    stdout.writeln('  ${c.name.padRight(28)} ${MapsStatus.gb(c.bytes)}');
+  }
+  if (m.downloadBuild != null) {
+    stdout.writeln(
+      '  ${'${m.downloadBuild}.part'.padRight(28)} '
+      '${MapsStatus.gb(m.downloadBytes)}'
+      '${m.downloadTotal == null ? '' : ' of ${MapsStatus.gb(m.downloadTotal!)}'}',
+    );
+  }
+  if (s.lastLine != null && s.lastLine!.isNotEmpty) {
+    stdout.writeln('  last: ${s.lastLine}');
+  }
+  if (!s.installed) {
+    stdout.writeln('  The map timer is not installed: sudo xprs-server setup');
+  }
 }
 
 Future<void> _run(
@@ -538,30 +650,23 @@ Future<void> _service(Invocation inv) async {
     exit(await backend.status(scope));
   }
   final installing = inv.command == 'install-service';
-  final setupArgs = [
-    if (inv.callsignLength != null) ...[
-      '--callsign-length',
-      '${inv.callsignLength}',
-    ],
-    if (inv.nsecFile != null) ...['--nsec-file', inv.nsecFile!],
-    if (inv.adminNpub != null) ...['--admin-npub', inv.adminNpub!],
-    if (inv.adminCallsign != null) ...['--admin-callsign', inv.adminCallsign!],
-    if (inv.archiveQuotaGb != null) ...[
-      '--archive-quota-gb',
-      '${inv.archiveQuotaGb}',
-    ],
-    if (inv.forceSetup) '--force-setup',
-    if (inv.noInput) '--no-input',
-  ];
+  String? mapsDir;
+  if (inv.maps == true) {
+    mapsDir =
+        inv.mapsDir ??
+        (scope == ServiceScope.system
+            ? SystemdLayout.system().defaultMapsDir
+            : SystemdLayout.user(
+                Platform.environment['HOME'] ?? '.',
+                xdgConfig: Platform.environment['XDG_CONFIG_HOME'],
+              ).defaultMapsDir);
+  }
   final opts = ServiceOptions(
     scope: scope,
     exePath: Platform.resolvedExecutable,
     configPath: inv.configPath,
     dryRun: inv.dryRun,
-    setup: inv.setup,
-    setupArgs: setupArgs,
-    mapsSource: inv.maps == false ? null : inv.mapsSource,
-    mapsDir: inv.mapsDir,
+    mapsDir: mapsDir,
   );
   final steps = installing
       ? await backend.installSteps(opts)

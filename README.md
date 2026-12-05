@@ -30,18 +30,20 @@ machine with systemd:
 curl -fsSL https://xprs.dev/server/install.sh | sudo sh
 ```
 
-The script picks the binary for this machine from the newest release, checks
-its sha256, asks the first-run questions, and runs `install-service`: a system
-service, web chat on port 80. On a first install it asks on the terminal for
+The script only fetches the program for this machine from the newest release
+and checks its sha256; the program then sets itself up (`xprs-server setup`,
+`lib/setup/wizard.dart`): a system service, web chat on port 80. It asks for
 the station identity (a random X3 callsign; `r` for another, `i` to import an
-nsec), the web chat administrator npub, the archive quota, and whether to
-share the existing map files. Enter keeps each default. With no terminal on a
-first install it uses safe defaults: a random station, no administrator (the
-first local visitor can claim it), 60% of the free space, and no maps. With
-maps, it reserves 150 GB for the Protomaps planet before taking 60% of the
-rest. An interactive re-run asks again by default and replaces its station
-identity. Pass `--keep-setup` to keep the identity, administrator, quota and
-maps instead. A re-run with no terminal keeps the existing station.
+nsec), the owner's npub (web chat administrator and owner in the phone's
+Devices app; up to four), whether to host the world maps (about 150 GB,
+downloaded right after setup), and the archive quota from a menu (95%, 90% or
+75% of what is left after the maps and a 10 GB margin, an amount, or off). It
+shows the plan, applies it, and ends with the station's callsign, address,
+owner, quota and maps status. A re-run shows the station and keeps everything
+unless you choose to change something; replacing the identity needs the
+callsign typed back. Without a terminal (`--no-input`) nothing is asked: an
+existing station is kept, a new one gets a random identity, 90% of the room
+and no maps unless `--maps`.
 For a service of your own user on port 8080, without root:
 
 ```sh
@@ -63,23 +65,22 @@ wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-lin
 wget https://github.com/xprs-dev/server/releases/latest/download/xprs-server-linux-$ARCH.sha256
 sha256sum -c xprs-server-linux-$ARCH.sha256
 chmod +x xprs-server-linux-$ARCH
-sudo ./xprs-server-linux-$ARCH install-service --setup
+sudo ./xprs-server-linux-$ARCH setup
 ```
 
-The installer also takes `--beta`, `--version TAG`, `--dry-run`,
-`--uninstall`, and the setup flags `--no-input`, `--nsec-file FILE`,
-`--callsign-length N`, `--admin-npub NPUB`, `--admin-callsign C`,
-`--quota-gb N`, `--maps`, `--no-maps`, `--maps-dir DIR`, `--force-setup`
-and `--keep-setup`. `install-service --setup` runs the same first-run step by
-hand; without it the service makes a random station and the first local
-visitor can claim the web chat. That is the whole install: the program carries
-its web page and its database engine (zx, pure Dart) inside itself, so there
-is nothing else to download and no library to install.
+The script takes `--user`, `--beta`, `--version TAG` and `--uninstall`, and
+passes every other option to `setup`: `--no-input`, `--owner NPUB`
+(repeatable), `--quota-gb N`, `--maps`/`--no-maps`, `--maps-dir DIR`,
+`--nsec-file FILE`, `--callsign-length N`, `--replace-identity` (with
+`--no-input`) and `--dry-run`. That is the whole install: the program carries
+its web page, the map helper and its database engine (zx, pure Dart) inside
+itself, so there is nothing else to download and no library to install.
 
-The maps option does not add a second server. It installs the existing
-`tool/maps_monthly.sh`, `tool/pmtiles_zoom_cut.py` and their systemd timer,
-then shares the map directory as an XPRS folder. The first timer run downloads
-the Protomaps planet.
+The maps are `tool/maps_monthly.sh` and `tool/pmtiles_zoom_cut.py` with their
+systemd timer, embedded in the program (`tool/embed_maps.dart` regenerates
+`lib/maps/maps_files.dart` after an edit). Setup writes them to
+`<maps dir>/bin`, shares the folder as an XPRS folder and starts the first
+download at once. `xprs-server maps` says how far it is.
 
 **Update:** it happens by itself. The installer adds a timer that runs
 `xprs-server update` every six hours: when a newer release is on GitHub,
@@ -214,9 +215,11 @@ xprs-server print-config       # every option in effect, and where it came from
 ## Start at boot
 
 ```sh
-sudo ./xprs-server install-service --setup  # system: ask setup, then start on port 80
-./xprs-server install-service --user --setup # this user only: port 8080, no root
-xprs-server install-service --dry-run       # show what would change, do nothing
+sudo ./xprs-server setup                    # system: ask, install, start on port 80
+./xprs-server setup --user                  # this user only: port 8080, no root
+xprs-server setup --dry-run                 # show what would change, do nothing
+xprs-server maps                            # the world maps: downloading, ready, failed
+sudo xprs-server install-service            # only rewrite the units and restart, ask nothing
 xprs-server service-status [--user]
 xprs-server uninstall-service [--user]      # keeps your config and data
 xprs-server update [--dry-run]              # install a newer release now

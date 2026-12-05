@@ -18,11 +18,15 @@
 import 'dart:io';
 
 import '../config/server_config.dart';
+import '../maps/maps_files.dart';
 import 'autostart.dart';
 
 const _unitName = 'xprs-server.service';
 const _updateService = 'xprs-server-update.service';
 const _updateTimer = 'xprs-server-update.timer';
+
+/// `xprs-server` on the PATH for the system install.
+const _pathLink = '/usr/local/bin/xprs-server';
 
 /// Where each scope keeps its files. Pure, so tests can check them.
 class SystemdLayout {
@@ -65,6 +69,10 @@ class SystemdLayout {
   static String _xdg(String? xdg, String home) =>
       (xdg != null && xdg.isNotEmpty) ? xdg : '$home/.config';
 }
+
+/// Lines a child printed, set in under the step that ran it.
+String _indent(String text) =>
+    text.split('\n').map((l) => l.isEmpty ? l : '      $l').join('\n');
 
 String _q(String s) => s.contains(' ') ? '"$s"' : s;
 
@@ -238,9 +246,7 @@ class SystemdBackend implements AutostartBackend {
     }
     final exe = system ? '${l.installDir}/xprs-server' : o.exePath;
     final cfg = o.configPath ?? l.configPath;
-    final mapsDir = o.mapsSource == null
-        ? null
-        : (o.mapsDir ?? l.defaultMapsDir);
+    final mapsDir = o.mapsDir;
 
     return [
       if (system)
@@ -259,9 +265,19 @@ class SystemdBackend implements AutostartBackend {
             throw ServiceException('useradd failed: ${r.stderr}'.trim());
           }
         }),
-      if (system)
-        ServiceStep('copy ${o.exePath} to $exe', () async {
+      if (system && o.exePath != exe)
+        ServiceStep('copy the program to $exe', () async {
           await _copyAtomic(o.exePath, exe, 493); // 0755
+        }),
+      if (system)
+        ServiceStep('link $_pathLink to it', () async {
+          final link = Link(_pathLink);
+          if (link.existsSync() || File(_pathLink).existsSync()) {
+            if (link.existsSync() && link.targetSync() == exe) return;
+            await File(_pathLink).delete();
+          }
+          await Directory(File(_pathLink).parent.path).create(recursive: true);
+          await link.create(exe);
         }),
       ServiceStep('create data directory ${l.dataDir}', () async {
         await Directory(l.dataDir).create(recursive: true);
@@ -290,41 +306,30 @@ class SystemdBackend implements AutostartBackend {
         },
       ),
       if (mapsDir != null)
-        ServiceStep('install the existing maps helper in $mapsDir', () async {
-          final src = o.mapsSource!;
-          for (final name in const [
-            'maps_monthly.sh',
-            'pmtiles_zoom_cut.py',
-            'maps-monthly.service',
-            'maps-monthly.timer',
-          ]) {
-            if (!File('$src/$name').existsSync()) {
-              throw ServiceException('maps source is missing $name: $src');
-            }
-          }
+        ServiceStep('install the map helper in $mapsDir/bin', () async {
           await Directory('$mapsDir/bin').create(recursive: true);
-          await _copyAtomic(
-            '$src/maps_monthly.sh',
+          await _writeFile(
             '$mapsDir/bin/maps_monthly.sh',
+            mapsFile('maps_monthly.sh'),
             493,
           );
-          await _copyAtomic(
-            '$src/pmtiles_zoom_cut.py',
+          await _writeFile(
             '$mapsDir/bin/pmtiles_zoom_cut.py',
+            mapsFile('pmtiles_zoom_cut.py'),
             420,
           );
           await _writeFile(
             l.mapsServicePath,
             renderMapsService(
               l,
-              source: await File('$src/maps-monthly.service').readAsString(),
+              source: mapsFile('maps-monthly.service'),
               mapsDir: mapsDir,
             ),
             420,
           );
           await _writeFile(
             l.mapsTimerPath,
-            await File('$src/maps-monthly.timer').readAsString(),
+            mapsFile('maps-monthly.timer'),
             420,
           );
           if (system) {
@@ -354,26 +359,31 @@ class SystemdBackend implements AutostartBackend {
           await _writeFile(l.updateTimerPath, renderUpdateTimer(l), 420);
         },
       ),
-      if (o.setup)
+      if (o.seedArgs != null)
         ServiceStep('stop the running service before seeding', () async {
           await _systemctl(o.scope, ['stop', _unitName], allowFail: true);
         }),
-      if (o.setup)
-        ServiceStep(
-          'seed the station identity, administrator and quota',
-          () async {
-            final p = await Process.start(
-              exe,
-              ['first-run', ...o.setupArgs, '--config', cfg],
-              environment: {...Platform.environment, 'HOME': l.dataDir},
-              mode: ProcessStartMode.inheritStdio,
-            );
-            final rc = await p.exitCode;
-            if (rc != 0) {
-              throw ServiceException('first-run failed with exit code $rc');
-            }
-          },
-        ),
+      if (o.seedArgs != null)
+        ServiceStep('seed the station identity, owners and quota', () async {
+          final p = await Process.start(
+            exe,
+            ['first-run', ...o.seedArgs!, '--config', cfg],
+            environment: {...Platform.environment, 'HOME': l.dataDir},
+          );
+          // Its lines sit under the step that ran it.
+          await Future.wait([
+            p.stdout
+                .transform(const SystemEncoding().decoder)
+                .forEach((t) => stdout.write(_indent(t))),
+            p.stderr
+                .transform(const SystemEncoding().decoder)
+                .forEach((t) => stderr.write(_indent(t))),
+          ]);
+          final rc = await p.exitCode;
+          if (rc != 0) {
+            throw ServiceException('first-run failed with exit code $rc');
+          }
+        }),
       if (system)
         ServiceStep('give ${l.dataDir} to xprs', () async {
           final r = await Process.run('chown', ['-R', 'xprs:xprs', l.dataDir]);
@@ -396,7 +406,16 @@ class SystemdBackend implements AutostartBackend {
       }),
       if (mapsDir != null)
         ServiceStep('enable the monthly maps timer', () async {
+          await _systemctl(o.scope, ['daemon-reload']);
           await _systemctl(o.scope, ['enable', '--now', 'maps-monthly.timer']);
+        }),
+      if (mapsDir != null && o.startMaps)
+        ServiceStep('start the map download now (in the background)', () async {
+          await _systemctl(o.scope, [
+            'start',
+            '--no-block',
+            'maps-monthly.service',
+          ]);
         }),
     ];
   }
@@ -440,6 +459,13 @@ class SystemdBackend implements AutostartBackend {
           ]) {
             final f = File(p);
             if (f.existsSync()) await f.delete();
+          }
+          if (o.scope == ServiceScope.system) {
+            final link = Link(_pathLink);
+            if (link.existsSync() &&
+                link.targetSync() == '${l.installDir}/xprs-server') {
+              await link.delete();
+            }
           }
         },
       ),
