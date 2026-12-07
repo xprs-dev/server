@@ -50,6 +50,9 @@ void main() {
       expect(c.rnsPort, 4242);
       expect(c.hubs, isEmpty);
       expect(c.publicArchiver, isTrue);
+      // No name unless the owner gives one: never a shared default word.
+      expect(c.nickname, '');
+      expect(ServerConfig.formerDefaultNicknames, contains('Archiver'));
       expect(c.publicModerators, isTrue);
       expect(c.sources['http_port'], 'default');
     });

@@ -118,7 +118,7 @@ ArgParser buildParser() => ArgParser()
     'share-dir',
     help: 'share this directory read-only as an XPRS folder, repeatable',
   )
-  ..addOption('nickname', help: 'station name (default "Archiver")')
+  ..addOption('nickname', help: 'station name (default: none, the callsign alone)')
   ..addOption('data-dir', help: "the server's own HOME (identity, archive)")
   ..addFlag(
     'public-archiver',

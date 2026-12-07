@@ -229,6 +229,7 @@ Future<void> _setup(Invocation inv) async {
       maps: inv.maps,
       mapsDir: inv.mapsDir,
       replaceIdentity: inv.replaceIdentity,
+      nickname: inv.overrides['nickname'] as String?,
     ),
   );
 }

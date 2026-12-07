@@ -34,7 +34,8 @@ The script only fetches the program for this machine from the newest release
 and checks its sha256; the program then sets itself up (`xprs-server setup`,
 `lib/setup/wizard.dart`): a system service, web chat on port 80. It asks for
 the station identity (a random X3 callsign; `r` for another, `i` to import an
-nsec), the owner's npub (web chat administrator and owner in the phone's
+nsec), an optional station name (none by default: the callsign alone), the
+owner's npub (web chat administrator and owner in the phone's
 Devices app; up to four), whether to host the world maps (about 150 GB,
 downloaded right after setup), and the archive quota from a menu (95%, 90% or
 75% of what is left after the maps and a 10 GB margin, an amount, or off). It
@@ -70,7 +71,7 @@ sudo ./xprs-server-linux-$ARCH setup
 
 The script takes `--user`, `--beta`, `--version TAG` and `--uninstall`, and
 passes every other option to `setup`: `--no-input`, `--owner NPUB`
-(repeatable), `--quota-gb N`, `--maps`/`--no-maps`, `--maps-dir DIR`,
+(repeatable), `--nickname NAME`, `--quota-gb N`, `--maps`/`--no-maps`, `--maps-dir DIR`,
 `--nsec-file FILE`, `--callsign-length N`, `--replace-identity` (with
 `--no-input`) and `--dry-run`. That is the whole install: the program carries
 its web page, the map helper and its database engine (zx, pure Dart) inside

@@ -96,6 +96,7 @@ void main() {
       final (plan, t, h) = await run([
         'r', // another callsign
         '', // take it
+        'Rooftop Lisbon', // its name
         owner.npub,
         '', // maps: yes (room enough)
         '', // quota: the suggested 90%
@@ -110,6 +111,8 @@ void main() {
       expect(plan.mapsDir, '/srv/maps');
       // 295 free - 158 for the maps still to come - 10 margin = 127; 90% = 114.
       expect(plan.quotaGb, 114);
+      expect(plan.nickname, 'Rooftop Lisbon');
+      expect(t.output, contains('Name: Rooftop Lisbon'));
       expect(t.output, contains('BANNER 9.9.9'));
       expect(t.output, contains('[2]  90%'));
       expect(t.output, contains('Your station is running'));
@@ -118,8 +121,11 @@ void main() {
   );
 
   test('first install: claim later, no maps, a typed amount', () async {
-    final (plan, _, _) = await run(['', '', 'n', '4', '200', '']);
+    final (plan, t, _) = await run(['', '', '', 'n', '4', '200', '']);
     expect(plan!.owners, isNull);
+    // No name typed: none, never a default.
+    expect(plan.nickname, isNull);
+    expect(t.output, contains('Name: none (the callsign alone)'));
     expect(plan.maps, isFalse);
     expect(plan.quotaGb, 200);
   });
@@ -127,6 +133,7 @@ void main() {
   test('a bad npub and a bad quota are asked again', () async {
     final (plan, t, _) = await run([
       '',
+      '', // no name
       'npub1nope',
       owner.npub,
       'n',
@@ -143,7 +150,7 @@ void main() {
 
   test('importing an nsec shows its callsign, never the key', () async {
     final station = NostrKeyGenerator.generateKeyPair();
-    final (plan, t, _) = await run(['i', station.nsec, '', 'n', '', '']);
+    final (plan, t, _) = await run(['i', station.nsec, '', '', 'n', '', '']);
     expect(plan!.newNsec, station.nsec);
     expect(plan.callsign, stationCallsignOf(station.nsec));
     expect(t.output, contains('imported'));
@@ -168,6 +175,7 @@ void main() {
     final (plan, t, _) = await run([
       'n', // change something
       '', // keep X3N5K5
+      '', // keep its name
       owner.npub,
       '', // keep the maps
       '2', // 90%
@@ -190,7 +198,7 @@ void main() {
         'n', // do not keep X3N5K5
         '', // take a new callsign
         'x3wrong', // not the callsign: kept
-        '', '', '', '',
+        '', '', '', '', '',
       ], host: host);
       expect(kept!.replacesIdentity, isFalse);
       expect(t1.output, contains('OK Keeping X3N5K5.'));
@@ -200,6 +208,7 @@ void main() {
         'n',
         '',
         'x3n5k5',
+        '',
         '',
         '',
         '',
@@ -243,7 +252,7 @@ void main() {
   );
 
   test('saying no at the review changes nothing', () async {
-    final (plan, t, h) = await run(['', '', 'n', '', 'n']);
+    final (plan, t, h) = await run(['', '', '', 'n', '', 'n']);
     expect(plan, isNull);
     expect(h.applied, isNull);
     expect(t.output, contains('Nothing was changed.'));

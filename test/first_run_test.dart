@@ -52,6 +52,12 @@ void main() {
     return (list.single as Map)['callsign'] as String;
   }
 
+  String profileName() {
+    final f = File('${home.path}/.local/share/xprs/profiles.json');
+    final data = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    return ((data['profiles'] as List).single as Map)['nickname'] as String? ?? '';
+  }
+
   Map<String, dynamic> settings() =>
       jsonDecode(
             File(
@@ -105,6 +111,8 @@ void main() {
       var r = await firstRun(['--owner', a.npub]);
       expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
       final call = profileCallsign();
+      // Nobody named it: no name, not a default word.
+      expect(profileName(), '');
 
       // The station accepted a command meanwhile: its replay guard is kept.
       final f = File('${home.path}/.local/share/xprs/station/admin.json');
@@ -118,9 +126,16 @@ void main() {
       expect(owners(), [NostrKeyGenerator.deriveCallsign(a.npub)]);
       expect(settings()['archive.quotaGb'], 3);
 
+      // A name given at setup names the station it keeps.
+      r = await firstRun(['--nickname', 'Rooftop Lisbon']);
+      expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+      expect(profileCallsign(), call);
+      expect(profileName(), 'Rooftop Lisbon');
+
       r = await firstRun(['--owner', 'none']);
       expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
       expect(owners(), isEmpty);
+      expect(profileName(), 'Rooftop Lisbon', reason: 'kept when not given');
       expect(settings().containsKey(WebChatApi.adminKey), isFalse);
       expect(
         (jsonDecode(f.readAsStringSync()) as Map)['ts'],

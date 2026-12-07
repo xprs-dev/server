@@ -190,14 +190,16 @@ class Station {
   Future<void> _ensureIdentity() async {
     final active = ProfileService.instance.activeProfile;
     if (active != null) {
-      // Still called by the former default, which nobody chose: renamed to
-      // what it is, an archiver (aired with its next identity).
-      if (active.nickname == ServerConfig.formerDefaultNickname &&
-          config.nickname == ServerConfig.defaultNickname) {
+      // Still called by a former default, which nobody chose: the name
+      // goes (aired with its next identity), unless the config names it.
+      final old = active.nickname;
+      if (ServerConfig.formerDefaultNicknames.contains(old) &&
+          config.nickname != old) {
         await ProfileService.instance
             .update(active.copyWith(nickname: config.nickname));
-        LogService.instance.add('server: renamed "${ServerConfig.formerDefaultNickname}" '
-            'to "${config.nickname}"');
+        LogService.instance.add(config.nickname.isEmpty
+            ? 'server: default name "$old" removed'
+            : 'server: renamed "$old" to "${config.nickname}"');
       }
       return;
     }

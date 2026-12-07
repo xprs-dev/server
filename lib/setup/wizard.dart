@@ -41,7 +41,11 @@ class SetupRequest {
     this.maps,
     this.mapsDir,
     this.replaceIdentity = false,
+    this.nickname,
   });
+
+  /// The station's name from --nickname; null: ask (or keep).
+  final String? nickname;
 
   final ServiceScope scope;
   final bool noInput;
@@ -72,7 +76,11 @@ class SetupPlan {
     this.quotaGb,
     required this.maps,
     required this.mapsDir,
+    this.nickname,
   });
+
+  /// A name given here; null keeps the one it has (none on a new station).
+  String? nickname;
 
   final SystemdLayout layout;
 
@@ -143,6 +151,9 @@ class SetupWizard {
     );
     if (r.owners != null) plan.owners = _ownersFrom(r.owners!);
     if (r.quotaGb != null) plan.quotaGb = r.quotaGb;
+    if (r.nickname != null && r.nickname!.trim().isNotEmpty) {
+      plan.nickname = r.nickname!.trim();
+    }
     if (r.nsecFile != null) {
       plan.nsecFile = r.nsecFile;
       plan.callsign = _callsignInFile(r.nsecFile!, r.callsignLength) ?? '';
@@ -162,6 +173,7 @@ class SetupWizard {
       _quiet(r, before, plan);
     } else if (changeAll) {
       await _identity(r, before, plan);
+      _name(before, plan);
       _owners(before, plan);
       await _maps(before, plan);
       _quota(before, plan);
@@ -290,6 +302,23 @@ class SetupWizard {
       p.newNsec = nsec;
       p.callsign = stationCallsignOf(nsec, length: r.callsignLength);
     }
+  }
+
+  /// The station's name: the owner's choice, never a default. Enter keeps
+  /// the one it has, or none (the callsign alone).
+  void _name(StationState s, SetupPlan p) {
+    if (p.nickname != null) return;
+    t.section('Station name');
+    t.note('A name people see beside the callsign, e.g. "Rooftop Lisbon".');
+    final a = (t.ask(
+              'Station name',
+              hint: s.nickname.isEmpty
+                  ? 'Enter: none, the callsign alone'
+                  : 'Enter: keep "${s.nickname}"',
+            ) ??
+            '')
+        .trim();
+    if (a.isNotEmpty) p.nickname = a;
   }
 
   /// A new random key the person accepts, or an imported one.
@@ -546,8 +575,10 @@ class SetupWizard {
               : '${p.callsign} (new)')
         : (s.callsign ?? 'a new random callsign');
     final quota = p.quotaGb ?? s.quotaGb;
+    final name = p.nickname ?? s.nickname;
     t.card(s.exists ? 'Setup will keep or change' : 'Setup will install', [
       ('Station', station),
+      ('Name', name.isEmpty ? 'none (the callsign alone)' : name),
       ('Owner', ownersText),
       ('Archive quota', quota == null ? 'not set' : _gbText(quota)),
       ('World maps', p.maps ? p.mapsDir : 'off'),

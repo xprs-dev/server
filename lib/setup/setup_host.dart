@@ -101,6 +101,7 @@ class SystemSetupHost implements SetupHost {
         ] else
           for (final o in plan.owners!) ...['--owner', o.npub],
       if (plan.quotaGb != null) ...['--quota-gb', '${plan.quotaGb}'],
+      if (plan.nickname != null) ...['--nickname', plan.nickname!],
     ];
     final fresh = !state(l).exists;
     try {

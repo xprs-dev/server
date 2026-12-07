@@ -13,6 +13,7 @@ import '../host/paths.dart';
 class StationState {
   const StationState({
     this.callsign,
+    this.nickname = '',
     this.owners = const [],
     this.webAdmin,
     this.quotaGb,
@@ -22,6 +23,9 @@ class StationState {
 
   /// Null: no station here yet.
   final String? callsign;
+
+  /// Its name ('' when it has none).
+  final String nickname;
 
   /// The station's owners (station/admin.json), callsigns.
   final List<String> owners;
@@ -58,6 +62,7 @@ class StationState {
     }
 
     String? callsign;
+    var nickname = '';
     final profiles = json('$root/profiles.json');
     if (profiles is Map && profiles['profiles'] is List) {
       final list = (profiles['profiles'] as List).whereType<Map>().toList();
@@ -67,6 +72,7 @@ class StationState {
         orElse: () => list.isEmpty ? const {} : list.first,
       );
       callsign = p['callsign'] as String?;
+      nickname = (p['nickname'] as String?) ?? '';
     }
 
     final settings = json(settingsPathFor(dataDir));
@@ -116,6 +122,7 @@ class StationState {
 
     return StationState(
       callsign: callsign,
+      nickname: nickname,
       owners: owners,
       webAdmin: admin,
       quotaGb: quota,

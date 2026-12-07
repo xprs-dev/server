@@ -150,13 +150,16 @@ class ServerConfig {
     'keep_collections',
   ];
 
-  /// A new station's name: what it is to everybody else, an archiver
-  /// (XPRS.md 12), one of many kept close to the people who use them.
-  static const defaultNickname = 'Archiver';
+  /// A new station's name: none. Its owner gives one (setup asks, or
+  /// `nickname:`); until then the callsign alone is how it is known, rather
+  /// than every server wearing the same word.
+  static const defaultNickname = '';
 
-  /// The name servers were given before (2026-11-25), never chosen by an
-  /// operator: a station still called it takes [defaultNickname].
-  static const formerDefaultNickname = 'XPRS server';
+  /// Names servers were given by default before, never chosen by an
+  /// operator ("XPRS server" until 2026-11-25, then "Archiver" until
+  /// 2026-12-07): a station still called one loses it, unless its config
+  /// names it.
+  static const formerDefaultNicknames = {'XPRS server', 'Archiver'};
 
   static const _defaults = <String, Object?>{
     'http_port': 80,
@@ -577,8 +580,9 @@ http_port: $httpPort
 # hubs:
 #   - rns.example.org:4242
 
-# The station's name, used when its identity is first made.
-# nickname: Archiver
+# The station's name, used when its identity is first made. None by default:
+# the callsign alone. setup asks for one.
+# nickname: Rooftop Lisbon
 
 # Keep public history for other stations (an archiver).
 # public_archiver: true

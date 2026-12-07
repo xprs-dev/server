@@ -163,6 +163,13 @@ Future<FirstRunResult> runFirstRun(
   } else if (existing != null) {
     profile = existing;
     out('Keeping station identity ${profile.callsign}.');
+    // A name typed at setup is the owner's: it replaces whatever it was.
+    final name = (o.nickname ?? '').trim();
+    if (name.isNotEmpty && name != existing.nickname) {
+      profile = existing.copyWith(nickname: name);
+      await ProfileService.instance.update(profile);
+      out('Station name: $name.');
+    }
   } else {
     final keys = NostrKeyGenerator.generateKeyPair(callsignLength: length);
     profile = ProfileService.instance.buildFromNsec(
