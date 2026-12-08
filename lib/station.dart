@@ -34,6 +34,7 @@ import 'package:xprs_core/src/services/xprs/xprs_shared_folder.dart';
 import 'package:xprs_core/src/services/collections/collection_served_io.dart';
 import 'package:xprs_core/src/services/collections/collection_book_io.dart';
 import 'package:xprs_core/src/services/collections/collection_follow_io.dart';
+import 'package:xprs_core/src/services/collections/collection_index_io.dart';
 
 import 'config/server_config.dart';
 import 'host/file_key_value_store.dart';
@@ -117,7 +118,11 @@ class Station {
     // The collections this station follows: it asks their holders what
     // changed, on its own slow cadence and when they come into reach.
     XprsCollectionFollows.instance.self = StationHost.instance.selfCall;
-    unawaited(XprsCollectionFollows.instance.start());
+    // The archiver's index of who holds which file (XPRS.md 12.9.2): the
+    // collections holders announce are indexed, never kept.
+    unawaited(XprsCollectionFollows.instance
+        .start()
+        .then((_) => XprsCollectionIndexer.instance.start()));
     LogService.instance.add('server: mesh core up as $callsign');
   }
 
