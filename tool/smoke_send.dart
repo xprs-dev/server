@@ -38,15 +38,18 @@ Future<void> main(List<String> argv) async {
 
   // An identity first, so the station can bind the callsign to its key.
   final id = xprsSign(
-      XprsPacket.parse('t:identity f:${keys.callsign} ts:${xprsNowTs()} '
-          'k:${keys.npub}')!,
+      XprsPacket.of({
+        't': 'identity', 'f': keys.callsign, 'ts': xprsNowTs(),
+        'k': keys.npub,
+      }),
       d);
   final r1 = await call('POST', '/api/xprs/send', id.encode());
   stdout.writeln('identity -> ${r1['status']} ${r1['ok']} ${r1['error'] ?? ''}');
 
   final msg = xprsSign(
-      XprsPacket.parse('t:message f:${keys.callsign} ts:${xprsNowTs()} '
-          'm:$text')!,
+      XprsPacket.of({
+        't': 'message', 'f': keys.callsign, 'ts': xprsNowTs(), 'm': text,
+      }),
       d);
   final r2 = await call('POST', '/api/xprs/send', msg.encode());
   stdout.writeln('message  -> ${r2['status']} ${r2['ok']} ${r2['error'] ?? ''}');
