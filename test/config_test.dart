@@ -571,4 +571,26 @@ void main() {
       'tool/sync_web_chat.sh if this fails)', () {
     expect(embeddedPage(), File('web/chat_page.html').readAsBytesSync());
   });
+
+  test('meshtastic_mqtt: regions, off by default, refused when not a region',
+      () {
+    expect(ServerConfig.resolve().meshtasticMqtt, isEmpty);
+    expect(
+      ServerConfig.resolve(file: {'meshtastic_mqtt': 'EU_868'}).meshtasticMqtt,
+      ['EU_868'],
+    );
+    expect(
+      ServerConfig.resolve(
+        file: {
+          'meshtastic_mqtt': ['EU_868', 'US'],
+        },
+      ).meshtasticMqtt,
+      ['EU_868', 'US'],
+    );
+    expect(
+      () => ServerConfig.resolve(file: {'meshtastic_mqtt': 'eu/868'}),
+      throwsA(isA<ConfigException>()),
+    );
+    expect(defaultConfigYaml(), contains('# meshtastic_mqtt:'));
+  });
 }

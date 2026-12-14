@@ -24,6 +24,7 @@ import 'package:xprs_core/src/profile/profile_service.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/mesh/mesh_service.dart';
+import 'package:xprs_core/src/services/mqtt/xprs_mqtt_listener_io.dart';
 import 'package:xprs_core/src/services/preferences_service.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
@@ -65,6 +66,9 @@ class StationConfig {
   /// Collections kept from another station (`keep_collections`).
   final List<({String id, String holder, String path})> keepCollections;
 
+  /// Meshtastic regions whose MQTT feed is listened to (`meshtastic_mqtt`).
+  final List<String> meshtasticMqtt;
+
   const StationConfig({
     required this.settingsPath,
     this.rnsPort = 4242,
@@ -76,6 +80,7 @@ class StationConfig {
     this.shareDirs = const [],
     this.collections = const [],
     this.keepCollections = const [],
+    this.meshtasticMqtt = const [],
   });
 }
 
@@ -254,6 +259,11 @@ class Station {
           : 'server: Reticulum did not start',
     );
     await _topUpHubs();
+    // An XPRS entry on Meshtastic's broker (app docs/plan-mqtt.md): what it
+    // takes enters through the receive door like a wire off Reticulum.
+    if (config.meshtasticMqtt.isNotEmpty) {
+      XprsMqttListener.instance.start(regions: config.meshtasticMqtt);
+    }
   }
 
   Future<void> _topUpHubs() async {

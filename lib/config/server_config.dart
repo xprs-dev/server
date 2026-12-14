@@ -43,6 +43,7 @@ class ServerConfig {
     required this.shareDirs,
     this.collections = const [],
     this.keepCollections = const [],
+    this.meshtasticMqtt = const [],
     required this.sources,
   });
 
@@ -121,6 +122,13 @@ class ServerConfig {
   /// served like `collections`, and each new version's tail is fetched.
   final List<({String id, String holder, String path})> keepCollections;
 
+  /// Meshtastic regions whose MQTT feed this server listens to for XPRS
+  /// wires that stock gateways uploaded (`EU_868`, `US`, ...): an XPRS entry
+  /// for people with no internet of their own (app docs/plan-mqtt.md). It
+  /// downloads the region's LongFast feed, about 60-70 MB an hour for
+  /// EU_868, and publishes nothing. Empty: off. Few are needed.
+  final List<String> meshtasticMqtt;
+
   /// key -> 'default' | the config file's path | 'command line'.
   final Map<String, String> sources;
 
@@ -148,6 +156,7 @@ class ServerConfig {
     'share_dirs',
     'collections',
     'keep_collections',
+    'meshtastic_mqtt',
   ];
 
   /// A new station's name: none. Its owner gives one (setup asks, or
@@ -185,6 +194,7 @@ class ServerConfig {
     'share_dirs': <String>[],
     'collections': <String>[],
     'keep_collections': <({String id, String holder, String path})>[],
+    'meshtastic_mqtt': <String>[],
   };
 
   /// Layers [file] then [cli] over the defaults. Both maps use the snake_case
@@ -237,6 +247,9 @@ class ServerConfig {
         values['keep_collections']
             as List<({String id, String holder, String path})>,
       ),
+      meshtasticMqtt: List<String>.unmodifiable(
+        values['meshtastic_mqtt'] as List<String>,
+      ),
       sources: Map.unmodifiable(src),
     );
   }
@@ -270,6 +283,7 @@ class ServerConfig {
       'keep_collections': keepCollections.isEmpty
           ? '(none)'
           : [for (final k in keepCollections) '${k.id} ${k.holder} ${k.path}'],
+      'meshtastic_mqtt': meshtasticMqtt.isEmpty ? '(off)' : meshtasticMqtt,
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
     return [
@@ -326,6 +340,16 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
           dirs.add(d.trim().replaceFirst(RegExp(r'/+$'), ''));
         }
         out[k] = dirs;
+      case 'meshtastic_mqtt':
+        final list = v is List ? v : [v];
+        final regions = <String>[];
+        for (final r in list) {
+          if (r is! String || !RegExp(r'^[A-Z0-9_]+$').hasMatch(r.trim())) {
+            throw bad('a list of Meshtastic regions, such as EU_868 or US');
+          }
+          regions.add(r.trim());
+        }
+        out[k] = regions;
       case 'collections':
         final list = v is List ? v : [v];
         final files = <String>[];
@@ -625,6 +649,14 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # is served too, and every new version's tail is fetched and checked.
 # keep_collections:
 #   - "AbC...xyz.zx X3ABCD /srv/collections/maps.zx"
+
+# An XPRS entry on Meshtastic's public MQTT broker: XPRS wires that stock
+# Meshtastic gateways uploaded for people with no internet of their own are
+# taken off the broker and sent on. One Meshtastic region each (EU_868, US,
+# ...). It downloads the region's LongFast feed (about 60-70 MB an hour for
+# EU_868) and publishes nothing. Off by default: a few servers are enough.
+# meshtastic_mqtt:
+#   - EU_868
 
 # The server's own data directory (identity, archive, settings). The core
 # keeps its tree under HOME, so the server sets HOME to this.

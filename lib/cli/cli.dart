@@ -115,6 +115,11 @@ ArgParser buildParser() => ArgParser()
     help: 'keep a copy of a collection: "ID HOLDER /path.zx", repeatable',
   )
   ..addMultiOption(
+    'meshtastic-mqtt',
+    help: 'listen on Meshtastic\'s MQTT broker for XPRS wires, per region '
+        '(EU_868, US, ...), repeatable',
+  )
+  ..addMultiOption(
     'share-dir',
     help: 'share this directory read-only as an XPRS folder, repeatable',
   )
@@ -254,6 +259,9 @@ Invocation parseInvocation(List<String> argv) {
   if (r.wasParsed('http-address')) o['http_address'] = r['http-address'];
   if (r.wasParsed('hub')) o['hubs'] = r['hub'];
   if (r.wasParsed('share-dir')) o['share_dirs'] = r['share-dir'];
+  if (r.wasParsed('meshtastic-mqtt')) {
+    o['meshtastic_mqtt'] = r['meshtastic-mqtt'];
+  }
   if (r.wasParsed('collection-file')) o['collections'] = r['collection-file'];
   if (r.wasParsed('keep-collection')) {
     o['keep_collections'] = r['keep-collection'];

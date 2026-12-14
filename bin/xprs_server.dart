@@ -337,6 +337,7 @@ Future<void> _run(
       shareDirs: config.shareDirs,
       collections: config.collections,
       keepCollections: config.keepCollections,
+      meshtasticMqtt: config.meshtasticMqtt,
     ),
   );
   await station.start();
