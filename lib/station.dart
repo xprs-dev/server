@@ -259,10 +259,12 @@ class Station {
           : 'server: Reticulum did not start',
     );
     await _topUpHubs();
-    // An XPRS entry on Meshtastic's broker (app docs/plan-mqtt.md): what it
-    // takes enters through the receive door like a wire off Reticulum.
+    // On Meshtastic's broker both ways (app docs/plan-mqtt.md): what it takes
+    // enters through the receive door like a wire off Reticulum, and what the
+    // stations around us said goes up, with this station as the gateway.
     if (config.meshtasticMqtt.isNotEmpty) {
-      XprsMqttListener.instance.start(regions: config.meshtasticMqtt);
+      XprsMqttListener.instance
+          .start(regions: config.meshtasticMqtt, gatewayCall: callsign);
     }
   }
 
