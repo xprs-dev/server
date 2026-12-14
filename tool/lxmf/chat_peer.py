@@ -42,6 +42,11 @@ class Seen:
     def received_announce(self, destination_hash, announced_identity, app_data):
         if destination_hash != me.hash and "d" not in found:
             found["d"] = destination_hash
+            # What Sideband and NomadNet would show for the server.
+            try:
+                found["name"] = LXMF.display_name_from_app_data(app_data)
+            except Exception:
+                found["name"] = None
 
 
 RNS.Transport.register_announce_handler(Seen())
@@ -57,6 +62,7 @@ if "d" not in found:
     say("PEER_FAIL never heard the server's delivery announce")
     sys.exit(1)
 say("PEER_SAW", found["d"].hex())
+say("PEER_NAME", repr(found.get("name")))
 router.announce(me.hash)
 time.sleep(2)
 
