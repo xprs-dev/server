@@ -1,0 +1,71 @@
+"""A Sideband-like LXMF user writing to an XPRS server (app/docs/lxmf.md 4).
+
+    lxmf-ref tool/lxmf/chat_peer.py <rns config dir>
+
+Waits for the server's lxmf.delivery announce (it must be stamped: Python
+RNS 1.6.2 drops unstamped ones), sends it a message and prints:
+
+    PEER_LX <LX name>         how XPRS will name this peer
+    PEER_SAW <address hex>    the server's delivery address, from its announce
+    PEER_DELIVERED            the server proved delivery
+    PEER_FAIL <why>
+"""
+import os
+import sys
+import time
+
+import RNS
+import LXMF
+
+cfg = sys.argv[1]
+RNS.Reticulum(configdir=cfg, loglevel=RNS.LOG_WARNING)
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+ident = RNS.Identity()
+router = LXMF.LXMRouter(identity=ident, storagepath=os.path.join(cfg, "lx"))
+me = router.register_delivery_identity(ident, display_name="Sid")
+found = {}
+
+
+class Seen:
+    aspect_filter = "lxmf.delivery"
+
+    def received_announce(self, destination_hash, announced_identity, app_data):
+        if destination_hash != me.hash and "d" not in found:
+            found["d"] = destination_hash
+
+
+RNS.Transport.register_announce_handler(Seen())
+say("PEER_LX", "LX" + me.hash[:4].hex().upper())
+end = time.time() + 90
+last = 0
+while "d" not in found and time.time() < end:
+    if time.time() - last > 10:
+        router.announce(me.hash)
+        last = time.time()
+    time.sleep(0.25)
+if "d" not in found:
+    say("PEER_FAIL never heard the server's delivery announce")
+    sys.exit(1)
+say("PEER_SAW", found["d"].hex())
+router.announce(me.hash)
+time.sleep(2)
+
+out = RNS.Destination(RNS.Identity.recall(found["d"]), RNS.Destination.OUT,
+                      RNS.Destination.SINGLE, "lxmf", "delivery")
+msg = LXMF.LXMessage(out, me, "hello from sideband\nsecond line", "",
+                     desired_method=LXMF.LXMessage.DIRECT)
+router.handle_outbound(msg)
+end = time.time() + 90
+while msg.state not in (LXMF.LXMessage.DELIVERED, LXMF.LXMessage.FAILED) \
+        and time.time() < end:
+    time.sleep(0.25)
+if msg.state != LXMF.LXMessage.DELIVERED:
+    say("PEER_FAIL message state", msg.state)
+    sys.exit(1)
+say("PEER_DELIVERED")
+sys.exit(0)
