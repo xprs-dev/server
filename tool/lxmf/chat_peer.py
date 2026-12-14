@@ -8,6 +8,7 @@ RNS 1.6.2 drops unstamped ones), sends it a message and prints:
     PEER_LX <LX name>         how XPRS will name this peer
     PEER_SAW <address hex>    the server's delivery address, from its announce
     PEER_DELIVERED            the server proved delivery
+    PEER_GOT <words> stamp <value>  a visitor's message, stamped for us
     PEER_FAIL <why>
 """
 import os
@@ -18,7 +19,7 @@ import RNS
 import LXMF
 
 cfg = sys.argv[1]
-RNS.Reticulum(configdir=cfg, loglevel=RNS.LOG_WARNING)
+RNS.Reticulum(configdir=cfg, loglevel=int(os.environ.get("PEER_LOGLEVEL", RNS.LOG_WARNING)))
 
 
 def say(*a):
@@ -26,8 +27,12 @@ def say(*a):
 
 
 ident = RNS.Identity()
-router = LXMF.LXMRouter(identity=ident, storagepath=os.path.join(cfg, "lx"))
-me = router.register_delivery_identity(ident, display_name="Sid")
+# Stamps enforced: a message without the stamp our announce asks for is dropped.
+router = LXMF.LXMRouter(identity=ident, storagepath=os.path.join(cfg, "lx"),
+                        enforce_stamps=True)
+me = router.register_delivery_identity(ident, display_name="Sid", stamp_cost=8)
+got = []
+router.register_delivery_callback(lambda m: got.append(m))
 found = {}
 
 
@@ -86,4 +91,15 @@ if send("a reply to that", {LXMF.FIELD_REPLY_TO: msg.hash}):
     say("PEER_REPLY_DELIVERED")
 if send("", {LXMF.FIELD_REACTION: {0x00: msg.hash, 0x01: "\U0001F44D".encode()}}):
     say("PEER_REACTION_DELIVERED")
+
+# Now a visitor of the server's page writes to us (chat_interop.sh sends it).
+open(os.path.join(cfg, "ready"), "w").close()
+end = time.time() + 120
+while not got and time.time() < end:
+    time.sleep(0.25)
+if not got:
+    say("PEER_FAIL nothing came from the server")
+    sys.exit(1)
+m = got[0]
+say("PEER_GOT", repr(m.content_as_string()), "stamp", m.stamp_value)
 sys.exit(0)
