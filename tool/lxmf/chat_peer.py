@@ -68,4 +68,22 @@ if msg.state != LXMF.LXMessage.DELIVERED:
     say("PEER_FAIL message state", msg.state)
     sys.exit(1)
 say("PEER_DELIVERED")
+
+
+def send(content, fields):
+    m = LXMF.LXMessage(out, me, content, "", fields=fields,
+                       desired_method=LXMF.LXMessage.DIRECT)
+    router.handle_outbound(m)
+    end = time.time() + 60
+    while m.state not in (LXMF.LXMessage.DELIVERED, LXMF.LXMessage.FAILED) \
+            and time.time() < end:
+        time.sleep(0.25)
+    return m.state == LXMF.LXMessage.DELIVERED
+
+
+# A reply to the first message, and a reaction to it (LXMF.py field ids).
+if send("a reply to that", {LXMF.FIELD_REPLY_TO: msg.hash}):
+    say("PEER_REPLY_DELIVERED")
+if send("", {LXMF.FIELD_REACTION: {0x00: msg.hash, 0x01: "\U0001F44D".encode()}}):
+    say("PEER_REACTION_DELIVERED")
 sys.exit(0)

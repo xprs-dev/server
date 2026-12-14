@@ -58,7 +58,9 @@ echo "--- server log, lines naming $LX"
 grep -F "$LX" "$T/server.log" | head -20
 echo "--- server log, LXMF lines"
 grep -E "LXMF|stamping" "$T/server.log" | grep -v "RNS/lxmf: stored" | tail -15
-if grep -q PEER_DELIVERED "$T/peer.out" && grep -q "LXMF: from $LX .*translated" "$T/server.log"; then
+if grep -q PEER_DELIVERED "$T/peer.out" && grep -q "LXMF: from $LX .*), translated$" "$T/server.log" \
+   && grep -q "LXMF: from $LX .*translated, a reply" "$T/server.log" \
+   && grep -q "LXMF: from $LX .*translated, a reaction" "$T/server.log"; then
   echo RESULT PASS; rc=0
 else
   echo "RESULT FAIL (logs in $T)"; rc=1
