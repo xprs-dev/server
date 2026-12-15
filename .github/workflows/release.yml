@@ -5,7 +5,7 @@ name: release
 # Push a v* tag, or run this by hand for an existing tag.
 #
 # Hosted arm64 runners are used for the arm64 binary; Dart AOT does not
-# cross-compile. The core, reticulum-dart and zx checkouts are laid out where
+# cross-compile. The core, reticulum-dart, mtproto-dart and zx checkouts are laid out where
 # the server's path dependencies expect them.
 
 on:
@@ -52,6 +52,11 @@ jobs:
         with:
           repository: xprs-dev/reticulum-dart
           path: src/xprs/reticulum-dart
+      - name: Check out mtproto-dart (the core's Telegram client)
+        uses: actions/checkout@v4
+        with:
+          repository: xprs-dev/mtproto-dart
+          path: src/xprs/mtproto-dart
       - name: Check out zx
         uses: actions/checkout@v4
         with:
