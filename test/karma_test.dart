@@ -138,11 +138,11 @@ void main() {
     // Started on Telegram: /link gives a code, written to Karma on XPRS.
     tg.write(777, 'tester', '/link');
     await until(() => tg.sent.isNotEmpty, 'the code on Telegram');
-    final code = RegExp(r'([2-9A-Z]{6})$').firstMatch(tg.sent.last.$2)!.group(1)!;
+    final code = RegExp(r'code: ([2-9A-Z]{6})').firstMatch(tg.sent.last.$2)!.group(1)!;
     expect(tg.sent.last.$1, '777');
     say(code.toLowerCase());
     await until(() => tg.sent.any((s) => s.$2.contains('X1OWNR')), 'Linked on Telegram');
-    await until(() => aired.any((p) => (p['m'] ?? '').startsWith('Linked.')), 'Linked on XPRS');
+    await until(() => aired.any((p) => (p['m'] ?? '').startsWith('All set, you are connected')), 'Linked on XPRS');
 
     say('whoami');
     await until(() => lastSaid().contains('@tester'), 'whoami on XPRS');
@@ -163,12 +163,12 @@ void main() {
     // A code is used once.
     tg.write(999, 'third', '/start $code2');
     await until(() => tg.sent.any((s) => s.$1 == '999'), 'the spent code');
-    expect(tg.sent.lastWhere((s) => s.$1 == '999').$2, contains('not valid'));
+    expect(tg.sent.lastWhere((s) => s.$1 == '999').$2, contains('do not recognise'));
 
     // Unlinked from Telegram: XPRS is told.
     tg.write(888, 'second', '/unlink');
-    await until(() => aired.any((p) => (p['m'] ?? '').contains('unlinked')), 'unlink told on XPRS');
+    await until(() => aired.any((p) => (p['m'] ?? '').contains('was removed')), 'unlink told on XPRS');
     say('whoami');
-    await until(() => lastSaid().contains('not linked'), 'no link left');
+    await until(() => lastSaid().contains('Nothing is connected'), 'no link left');
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 }
