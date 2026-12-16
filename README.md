@@ -160,6 +160,26 @@ announces itself as `dial:<callsign>.xprs.dev` so other stations and phones
 can connect to it. A stock Reticulum client uses it as a `TCPClientInterface`
 with `target_host = x3abcd.xprs.dev` and `target_port = 4242`.
 
+## Bots
+
+A server runs bots (XPRS.md 3.3): an `X2` callsign whose key is made on this
+machine, and a script written in C over `apps/sdk/bot.h`, the same script and
+the same archive (`bots/bot_<CALL>.zx`) the Bots wapp uses on a phone. The
+core holds the key and decides who may talk to it; the script runs in
+`lib/bots/bot_host.dart` on the WebAssembly runtime (`lib/libwasm_run_dart.so`
+beside the binary, attached to every release and installed by `update`).
+
+With the service stopped:
+
+```sh
+xprs-server bot create Karma          # prints the new X2 callsign
+xprs-server bot module X2ABCD karma.wasm
+xprs-server bot about X2ABCD "Karma, the official XPRS network bot"
+xprs-server bot kv X2ABCD telegram_token /path/to/token   # a value from a file
+xprs-server bot on X2ABCD
+xprs-server bot list
+```
+
 ## Build from source
 
 Checked out beside `core` and `reticulum-dart`, with `zx` at

@@ -18,6 +18,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 
+import 'bots/bot_host.dart';
 import 'package:xprs_core/src/platform/core_host.dart';
 import 'package:xprs_core/src/platform/heartbeat_keep_alive.dart';
 import 'package:xprs_core/src/profile/profile_service.dart';
@@ -117,6 +118,10 @@ class Station {
     xprsBindWireCallsign();
     XprsLan.enabled = config.lan;
     await MeshService.instance.start(canAdvertise: false);
+    // The bots this station runs (XPRS.md 3.3): the core holds their keys
+    // and gate; their scripts run here (lib/bots/bot_host.dart).
+    unawaited(ServerBots.instance.start().catchError(
+        (Object e) => LogService.instance.add('bots: not started: $e')));
     // The archiver its administrator runs: the same wiring as a phone's
     // (StationHost.run): mesh settings, rooms shared with other stations.
     StationHost.instance.run(_api ??= _webChatApi());

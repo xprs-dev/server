@@ -22,6 +22,10 @@ dependencies:
   # zxdb, the names keeper's record store (x1watt/zx, checked out beside xprs).
   zx:
     path: ../../x1watt/zx
+  # The WebAssembly runtime the app runs wapps on; here it runs bots only
+  # (lib/bots/bot_host.dart). Its native library ships beside the binary.
+  wasm_run:
+    path: ../app/third_party/wasm_run
 
 dev_dependencies:
   test: ^1.25.0

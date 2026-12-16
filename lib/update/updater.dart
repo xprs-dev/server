@@ -122,6 +122,10 @@ String _uname() {
 
 String assetName(String arch) => 'xprs-server-linux-$arch';
 
+/// The WebAssembly runtime bots run on (lib/bots/bot_host.dart), installed
+/// as `lib/libwasm_run_dart.so` beside the binary.
+String libAssetName(String arch) => 'libwasm_run_dart-linux-$arch.so';
+
 /// One GitHub release, the fields the updater reads.
 class ReleaseInfo {
   const ReleaseInfo({
@@ -316,6 +320,7 @@ class Updater {
       rethrow;
     }
     log('installed ${r.version} at $exePath (the old binary is $prevPath)');
+    await _installLib(r);
 
     if (restart == null) return true;
     log('restarting the service');
@@ -333,6 +338,30 @@ class Updater {
     await restart();
     throw UpdateException(
         '${r.version} did not start; $current is back and the failed binary is $exePath.failed');
+  }
+
+  /// The bots runtime of [r], when it carries one, checked against its
+  /// digest. A station runs without it (no bots), so a failure is only told.
+  Future<void> _installLib(ReleaseInfo r) async {
+    final name = libAssetName(arch);
+    final url = r.assets[name], shaUrl = r.assets['$name.sha256'];
+    if (url == null || shaUrl == null) return;
+    try {
+      final want = utf8.decode(await _get(Uri.parse(shaUrl))).trim().split(RegExp(r'\s+')).first;
+      final bytes = await _get(Uri.parse(url), timeout: const Duration(minutes: 10));
+      if (crypto.sha256.convert(bytes).toString() != want.toLowerCase()) {
+        log('the bots runtime of ${r.version} does not match its digest; not installed');
+        return;
+      }
+      final dir = Directory('${File(exePath).parent.path}/lib');
+      await dir.create(recursive: true);
+      final path = '${dir.path}/libwasm_run_dart.so';
+      await File('$path.new').writeAsBytes(bytes, flush: true);
+      await File('$path.new').rename(path);
+      log('installed the bots runtime at $path');
+    } catch (e) {
+      log('the bots runtime was not installed: $e');
+    }
   }
 
   Future<List<int>> _get(

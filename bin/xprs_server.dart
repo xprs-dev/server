@@ -36,6 +36,8 @@ import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/station/rns_gateway_io.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
+import 'package:xprs_server/bots/bot_cli.dart';
+import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_server/autostart/autostart.dart';
 import 'package:xprs_server/cli/cli.dart';
 import 'package:xprs_server/cli/collection_cli.dart';
@@ -154,6 +156,7 @@ Future<void> _main(List<String> argv) async {
   if (inv.command == 'collection') {
     return _collection(inv, config, argv, configPath);
   }
+  if (inv.command == 'bot') return _bot(inv, config, argv, configPath);
   await _run(config, argv, configPath);
 }
 
@@ -724,6 +727,31 @@ Future<void> _collection(
     inv.arguments,
     () => ProfileService.instance.activeProfile?.nsec,
   );
+}
+
+/// `xprs-server bot ...`: the bots of this station, with the service
+/// stopped (lib/bots/bot_cli.dart).
+Future<void> _bot(
+  Invocation inv,
+  ServerConfig config,
+  List<String> argv,
+  String? configPath,
+) async {
+  final dataDir = config.dataDir;
+  if (dataDir != null &&
+      dataDir != Platform.environment['HOME'] &&
+      Platform.environment[_childMark] == null) {
+    exit(await _relaunch(dataDir, argv, configPath));
+  }
+  final store = await FileKeyValueStore.open(
+    settingsPathFor(Platform.environment['HOME'] ?? '.'),
+  );
+  CoreHost.openPreferences = () async => store;
+  await initStorageRoot();
+  await PreferencesService.instance();
+  await ProfileService.instance.load();
+  exitCode = await runBotCli(inv.arguments);
+  XprsBotArchive.closeAll();
 }
 
 Future<void> _sign(ServerConfig config) async {

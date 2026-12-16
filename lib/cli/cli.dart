@@ -30,10 +30,11 @@ const commands = <String, String>{
       'sign packets as the station: one canonical wire a line on stdin, the signed wire on stdout',
   'collection':
       'write or read a collection (a sealed .zx), signed as the station: collection help',
+  'bot': 'the bots this station runs, with the service stopped: bot help',
 };
 
 /// Commands that take any number of arguments after their name.
-const _withArguments = {'collection'};
+const _withArguments = {'collection', 'bot'};
 
 /// Commands that take one argument after their name.
 const _withArgument = {'names-release'};
