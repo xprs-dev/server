@@ -1,7 +1,10 @@
 /*
  * Karma (apps/bots/karma/karma.c) on the server host, against a fake
  * Telegram Bot API on localhost: linking a Telegram account and an X1 both
- * ways, whoami, a link replaced, unlink. Only the air is a list.
+ * ways, whoami, a link replaced, unlink, each answer on Telegram a banner
+ * she drew (a JPEG) in the language of whoever wrote, with what is worth
+ * copying in its caption. Only the air is a list. KARMA_SHOTS=<dir> keeps
+ * the banners she drew there, to look at.
  *
  * Needs the WASM runtime's native library and ../apps/bots/karma/karma.wasm:
  *
@@ -16,6 +19,7 @@ import 'package:hex/hex.dart';
 import 'package:reticulum/src/util/nostr_crypto.dart';
 import 'package:test/test.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart' show wappPackageStorage;
+import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
@@ -23,12 +27,18 @@ import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/xprs/xprs_vocab.dart';
 import 'package:xprs_server/bots/bot_host.dart';
 
+/// A banner Karma sent: to whom, its caption, the picture.
+typedef Photo = ({String chat, String caption, Uint8List jpeg});
+
 /// The Bot API as Karma uses it: getUpdates hands out what was queued
-/// (or nothing, after a short wait), sendMessage is recorded.
+/// (or nothing, after a short wait), sendMessage and sendPhoto are
+/// recorded; a photo for a chat in [refusePhotos] is refused.
 class FakeTelegram {
   late HttpServer server;
   final List<Map<String, Object?>> _queue = [];
   final List<(String chat, String text)> sent = [];
+  final List<Photo> photos = [];
+  final Set<String> refusePhotos = {};
   int _next = 1;
   Completer<void>? _arrived;
 
@@ -49,6 +59,21 @@ class FakeTelegram {
         result = List.of(_queue);
       } else if (path.endsWith('/sendMessage')) {
         sent.add((req.uri.queryParameters['chat_id'] ?? '', req.uri.queryParameters['text'] ?? ''));
+      } else if (path.endsWith('/sendPhoto')) {
+        final type = req.headers.contentType;
+        final body = Uint8List.fromList(
+            await req.fold<List<int>>(<int>[], (a, b) => a..addAll(b)));
+        final parts = _multipart(body, type?.parameters['boundary'] ?? '');
+        final chat = utf8.decode(parts['chat_id'] ?? const []);
+        if (refusePhotos.contains(chat)) {
+          req.response.statusCode = 400;
+        } else {
+          photos.add((
+            chat: chat,
+            caption: utf8.decode(parts['caption'] ?? const []),
+            jpeg: Uint8List.fromList(parts['photo'] ?? const []),
+          ));
+        }
       }
       req.response
         ..headers.contentType = ContentType.json
@@ -57,13 +82,49 @@ class FakeTelegram {
     });
   }
 
-  /// A person writes to the bot in a private chat.
-  void write(int id, String user, String text) {
+  /// The parts of a multipart/form-data body by name.
+  static Map<String, List<int>> _multipart(Uint8List body, String boundary) {
+    final out = <String, List<int>>{};
+    final mark = utf8.encode('--$boundary');
+    int find(List<int> what, int from) {
+      for (var i = from; i + what.length <= body.length; i++) {
+        var ok = true;
+        for (var k = 0; k < what.length && ok; k++) {
+          ok = body[i + k] == what[k];
+        }
+        if (ok) return i;
+      }
+      return -1;
+    }
+
+    var at = find(mark, 0);
+    while (at >= 0) {
+      final head = at + mark.length + 2;
+      final blank = find(utf8.encode('\r\n\r\n'), head);
+      final next = find(mark, head);
+      if (blank < 0 || next < 0) break;
+      final headers = utf8.decode(body.sublist(head, blank));
+      final name = RegExp(r'name="([^"]+)"').firstMatch(headers)?.group(1);
+      if (name != null) out[name] = body.sublist(blank + 4, next - 2);
+      at = next;
+    }
+    return out;
+  }
+
+  /// A person writes to the bot in a private chat, their Telegram set to
+  /// [lang].
+  void write(int id, String user, String text, {String lang = 'en'}) {
     _queue.add({
       'update_id': _next++,
       'message': {
         'message_id': _next,
-        'from': {'id': id, 'is_bot': false, 'first_name': 'T', 'username': user},
+        'from': {
+          'id': id,
+          'is_bot': false,
+          'first_name': 'T',
+          'username': user,
+          'language_code': lang,
+        },
         'chat': {'id': id, 'type': 'private'},
         'date': 0,
         'text': text,
@@ -90,6 +151,9 @@ void main() {
       await tg.server.close(force: true);
       await root.delete(recursive: true);
     });
+    if (Platform.environment['KARMA_LOG'] != null) {
+      LogService.instance.onLine = (l) => print('LOG $l');
+    }
     final bots = XprsBots.instance;
     final aired = <XprsPacket>[];
     final me = NostrCrypto.generateKeyPair();
@@ -135,38 +199,72 @@ void main() {
         bearer: 'lan');
     String lastSaid() => aired.lastWhere((p) => p.type == 'message')['m'] ?? '';
 
+    final shots = Platform.environment['KARMA_SHOTS'];
+    var shot = 0;
+    Future<Photo> photoTo(String chat, String what) async {
+      final before = tg.photos.where((p) => p.chat == chat).length;
+      await until(() => tg.photos.where((p) => p.chat == chat).length > before, what);
+      final p = tg.photos.lastWhere((p) => p.chat == chat);
+      expect(p.jpeg.sublist(0, 3), [0xFF, 0xD8, 0xFF], reason: 'a JPEG');
+      expect(p.jpeg.length, greaterThan(20000), reason: 'a drawn banner');
+      if (shots != null) {
+        File('$shots/${(++shot).toString().padLeft(2, '0')}-$what.jpg'.replaceAll(' ', '-'))
+            .writeAsBytesSync(p.jpeg);
+      }
+      return p;
+    }
+
+    // Hello, in the language of whoever writes.
+    var p = photoTo('777', 'hello');
+    tg.write(777, 'tester', '/start');
+    expect((await p).caption, contains('<code>${karma.callsign}</code>'));
+    p = photoTo('555', 'hello pt');
+    tg.write(555, 'luso', 'ola', lang: 'pt-br');
+    expect((await p).caption, contains('No XPRS sou'));
+
     // Started on Telegram: /link gives a code, written to Karma on XPRS.
+    p = photoTo('777', 'code');
     tg.write(777, 'tester', '/link');
-    await until(() => tg.sent.isNotEmpty, 'the code on Telegram');
-    final code = RegExp(r'code: ([2-9A-Z]{6})').firstMatch(tg.sent.last.$2)!.group(1)!;
-    expect(tg.sent.last.$1, '777');
+    final code = RegExp(r'<code>([2-9A-Z]{6})</code>').firstMatch((await p).caption)!.group(1)!;
+    p = photoTo('777', 'linked');
     say(code.toLowerCase());
-    await until(() => tg.sent.any((s) => s.$2.contains('X1OWNR')), 'Linked on Telegram');
+    expect((await p).caption, '<code>X1OWNR</code>');
     await until(() => aired.any((p) => (p['m'] ?? '').startsWith('All set, you are connected')), 'Linked on XPRS');
 
     say('whoami');
     await until(() => lastSaid().contains('@tester'), 'whoami on XPRS');
+    p = photoTo('777', 'whoami');
     tg.write(777, 'tester', '/whoami');
-    await until(() => tg.sent.last.$2.contains('linked to X1OWNR'), 'whoami on Telegram');
+    expect((await p).caption, '<code>X1OWNR</code>');
 
     // Started on XPRS: link gives the t.me link, /start <code> finishes it
     // from another Telegram account, and the first one is told.
     say('link');
     await until(() => lastSaid().contains('t.me/XPRSkarmabot?start='), 'the link on XPRS');
     final code2 = RegExp(r'start=([2-9A-Z]{6})').firstMatch(lastSaid())!.group(1)!;
-    tg.write(888, 'second', '/start $code2');
-    await until(() => tg.sent.any((s) => s.$1 == '888' && s.$2.contains('X1OWNR')), 'linked 888');
-    expect(tg.sent.any((s) => s.$1 == '777' && s.$2.contains('no longer linked')), isTrue);
+    final moved = photoTo('777', 'moved');
+    p = photoTo('888', 'linked second');
+    tg.write(888, 'second', '/start $code2', lang: 'de');
+    expect((await p).caption, '<code>X1OWNR</code>');
+    expect((await moved).caption, isEmpty);
     say('whoami');
     await until(() => lastSaid().contains('@second'), 'the new link');
 
     // A code is used once.
-    tg.write(999, 'third', '/start $code2');
-    await until(() => tg.sent.any((s) => s.$1 == '999'), 'the spent code');
-    expect(tg.sent.lastWhere((s) => s.$1 == '999').$2, contains('do not recognise'));
+    p = photoTo('999', 'bad code');
+    tg.write(999, 'third', '/start $code2', lang: 'fr');
+    expect((await p).caption, isEmpty);
+
+    // A picture Telegram refuses: the same words go as a message.
+    tg.refusePhotos.add('444');
+    tg.write(444, 'fourth', '/whoami', lang: 'es');
+    await until(() => tg.sent.any((s) => s.$1 == '444'), 'the words instead');
+    expect(tg.sent.lastWhere((s) => s.$1 == '444').$2, contains('Esta cuenta'));
 
     // Unlinked from Telegram: XPRS is told.
-    tg.write(888, 'second', '/unlink');
+    p = photoTo('888', 'unlinked');
+    tg.write(888, 'second', '/unlink', lang: 'de');
+    await p;
     await until(() => aired.any((p) => (p['m'] ?? '').contains('was removed')), 'unlink told on XPRS');
     say('whoami');
     await until(() => lastSaid().contains('Nothing is connected'), 'no link left');
