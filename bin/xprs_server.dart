@@ -432,6 +432,7 @@ Future<void> _run(
       email: config.acmeEmail,
       namesKeeper: config.namesKeeper,
       keeper: keeper,
+      alsoNames: config.alsoNames,
     );
     await r.start();
     station.alsoLocal = r.isOwnPublic;

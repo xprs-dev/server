@@ -44,6 +44,7 @@ class ServerConfig {
     this.collections = const [],
     this.keepCollections = const [],
     this.meshtasticMqtt = const [],
+    this.alsoNames = const [],
     required this.sources,
   });
 
@@ -129,6 +130,11 @@ class ServerConfig {
   /// EU_868, and publishes nothing. Empty: off. Few are needed.
   final List<String> meshtasticMqtt;
 
+  /// More names that point at this server (DNS is the operator's), such as
+  /// a hub's own name: tested from outside and added to the certificate
+  /// after the station's own name, which stays its published address.
+  final List<String> alsoNames;
+
   /// key -> 'default' | the config file's path | 'command line'.
   final Map<String, String> sources;
 
@@ -157,6 +163,7 @@ class ServerConfig {
     'collections',
     'keep_collections',
     'meshtastic_mqtt',
+    'also_names',
   ];
 
   /// A new station's name: none. Its owner gives one (setup asks, or
@@ -195,6 +202,7 @@ class ServerConfig {
     'collections': <String>[],
     'keep_collections': <({String id, String holder, String path})>[],
     'meshtastic_mqtt': <String>[],
+    'also_names': <String>[],
   };
 
   /// Layers [file] then [cli] over the defaults. Both maps use the snake_case
@@ -250,6 +258,7 @@ class ServerConfig {
       meshtasticMqtt: List<String>.unmodifiable(
         values['meshtastic_mqtt'] as List<String>,
       ),
+      alsoNames: List<String>.unmodifiable(values['also_names'] as List<String>),
       sources: Map.unmodifiable(src),
     );
   }
@@ -284,6 +293,7 @@ class ServerConfig {
           ? '(none)'
           : [for (final k in keepCollections) '${k.id} ${k.holder} ${k.path}'],
       'meshtastic_mqtt': meshtasticMqtt.isEmpty ? '(off)' : meshtasticMqtt,
+      'also_names': alsoNames.isEmpty ? '(none)' : alsoNames,
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
     return [
@@ -340,6 +350,19 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
           dirs.add(d.trim().replaceFirst(RegExp(r'/+$'), ''));
         }
         out[k] = dirs;
+      case 'also_names':
+        final list = v is List ? v : [v];
+        final names = <String>[];
+        final host = RegExp(
+            r'^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$');
+        for (final n in list) {
+          final l = n is String ? n.trim().toLowerCase() : '';
+          if (!host.hasMatch(l)) {
+            throw bad('a list of host names, such as hub1.xprs.dev');
+          }
+          if (!names.contains(l)) names.add(l);
+        }
+        out[k] = names;
       case 'meshtastic_mqtt':
         final list = v is List ? v : [v];
         final regions = <String>[];
@@ -657,6 +680,12 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # EU_868) and publishes nothing. Off by default: a few servers are enough.
 # meshtastic_mqtt:
 #   - EU_868
+
+# More names that point at this server, such as a hub's own name. Each is
+# tested from outside and added to the HTTPS certificate after the station's
+# own name, which stays its published address. The DNS records are yours.
+# also_names:
+#   - hub1.xprs.dev
 
 # The server's own data directory (identity, archive, settings). The core
 # keeps its tree under HOME, so the server sets HOME to this.

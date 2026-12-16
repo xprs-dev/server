@@ -141,6 +141,11 @@ registers anything (XPRS.md 13.0.3). The name is tested from outside, gets
 its certificate and becomes the station's published link. A label stays
 with its first key for six months after that key's last claim.
 
+More names can point at the same server, a hub's own name for instance:
+`also_names` (or `--also-name`) lists them, and each is tested from outside
+and added to the certificate after the station's own name, which stays its
+published address. Their DNS records are the operator's.
+
 One server keeps the zone for everybody: `names_zone` and `names_token`
 (a deSEC token) in its config make it the keeper, reachable at
 `names.<zone>`. Records live in a zxdb store under its data directory. An

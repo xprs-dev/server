@@ -593,4 +593,28 @@ void main() {
     );
     expect(defaultConfigYaml(), contains('# meshtastic_mqtt:'));
   });
+
+  test('also_names: host names, lower case, each once; none by default', () {
+    expect(ServerConfig.resolve().alsoNames, isEmpty);
+    expect(
+      ServerConfig.resolve(file: {'also_names': 'Hub1.XPRS.dev'}).alsoNames,
+      ['hub1.xprs.dev'],
+    );
+    expect(
+      ServerConfig.resolve(
+        file: {
+          'also_names': ['hub1.xprs.dev', 'map.xprs.dev', 'HUB1.xprs.dev'],
+        },
+      ).alsoNames,
+      ['hub1.xprs.dev', 'map.xprs.dev'],
+    );
+    for (final badName in ['https://hub1.xprs.dev/', 'hub1', 'a b.dev', '1.2.3.4']) {
+      expect(
+        () => ServerConfig.resolve(file: {'also_names': badName}),
+        throwsA(isA<ConfigException>()),
+        reason: badName,
+      );
+    }
+    expect(defaultConfigYaml(), contains('# also_names:'));
+  });
 }
