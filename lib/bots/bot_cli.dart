@@ -10,6 +10,10 @@
  *   bot on <CALL> | bot off <CALL>
  *   bot kv <CALL> <key> <file>    put a value in its kv, read from a file
  *                                 (a token stays off the command line)
+ *   bot rekey <CALL> <nsec-file> [length]
+ *                                 move a bot onto a key made elsewhere (a
+ *                                 vanity key): its script, kv, tables, name
+ *                                 and switches go along, the old X2 is removed
  */
 import 'dart:convert';
 import 'dart:io';
@@ -26,6 +30,7 @@ xprs-server bot module <CALL> <file.wasm>
 xprs-server bot about <CALL> <text...>
 xprs-server bot on <CALL> | bot off <CALL>
 xprs-server bot kv <CALL> <key> <file>
+xprs-server bot rekey <CALL> <nsec-file> [length]
 Run with the service stopped.''';
 
 Future<int> runBotCli(List<String> args) async {
@@ -95,6 +100,46 @@ Future<int> runBotCli(List<String> args) async {
       kv[args[2]] = f.readAsStringSync().trim();
       files.writeStringSync('kv.json', jsonEncode(kv));
       stdout.writeln('$call: kv ${args[2]} set');
+      return 0;
+    case 'rekey':
+      if (b == null || args.length < 3) break;
+      final f = File(args[2]);
+      if (!f.existsSync()) {
+        stderr.writeln('no such file: ${args[2]}');
+        return 1;
+      }
+      final ob = bots.bot(call)!;
+      final length = args.length > 3 ? int.tryParse(args[3]) ?? 4 : 4;
+      final old = XprsBotArchive.of(call)!;
+      final module = old.bytes('module');
+      final source = old.text('source') ?? '';
+      final uses = old.uses;
+      final kv = old.files.readBytesSync('kv.json');
+      final oldPath = old.path;
+      old.close(); // its tables are read from the file below
+      final nb = await bots.adopt(
+          nsec: f.readAsStringSync().trim(),
+          length: length,
+          nick: ob.nick,
+          runner: ob.runner);
+      if (nb == null) {
+        stderr.writeln('that key does not make a new X2 here');
+        return 1;
+      }
+      final na = XprsBotArchive.of(nb.callsign)!;
+      if (module != null) na.putBuild(source, module, uses);
+      if (kv != null) na.files.writeBytesSync('kv.json', kv);
+      na.takeTablesOf(oldPath);
+      await bots.update(nb.callsign,
+          about: ob.about,
+          allow: ob.allow,
+          talk: ob.talk,
+          reach: ob.reach,
+          perHour: ob.perHour);
+      final wasOn = ob.on;
+      await bots.remove(call);
+      if (wasOn) await bots.update(nb.callsign, on: true);
+      stdout.writeln('$call is now ${nb.callsign}');
       return 0;
   }
   stderr.writeln(b == null && call.isNotEmpty ? 'no bot $call\n$botUsage' : botUsage);
