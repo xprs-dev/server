@@ -27,8 +27,8 @@ import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/xprs/xprs_vocab.dart';
 import 'package:xprs_server/bots/bot_host.dart';
 
-/// A banner Karma sent: to whom, its caption, the picture.
-typedef Photo = ({String chat, String caption, Uint8List jpeg});
+/// A banner Karma sent: to whom, its caption, the picture, the buttons.
+typedef Photo = ({String chat, String caption, Uint8List jpeg, String markup});
 
 /// The Bot API as Karma uses it: getUpdates hands out what was queued
 /// (or nothing, after a short wait), sendMessage and sendPhoto are
@@ -39,6 +39,8 @@ class FakeTelegram {
   final List<(String chat, String text)> sent = [];
   final List<Photo> photos = [];
   final Set<String> refusePhotos = {};
+  /// What she set up at start: method name to its parameters.
+  final Map<String, Map<String, String>> setUp = {};
   int _next = 1;
   Completer<void>? _arrived;
 
@@ -57,6 +59,8 @@ class FakeTelegram {
           await _arrived!.future.timeout(const Duration(milliseconds: 300), onTimeout: () {});
         }
         result = List.of(_queue);
+      } else if (path.endsWith('/setChatMenuButton') || path.endsWith('/setMyCommands')) {
+        setUp[path.substring(path.lastIndexOf('/') + 1)] = req.uri.queryParameters;
       } else if (path.endsWith('/sendMessage')) {
         sent.add((req.uri.queryParameters['chat_id'] ?? '', req.uri.queryParameters['text'] ?? ''));
       } else if (path.endsWith('/sendPhoto')) {
@@ -72,6 +76,7 @@ class FakeTelegram {
             chat: chat,
             caption: utf8.decode(parts['caption'] ?? const []),
             jpeg: Uint8List.fromList(parts['photo'] ?? const []),
+            markup: utf8.decode(parts['reply_markup'] ?? const []),
           ));
         }
       }
@@ -214,18 +219,49 @@ void main() {
       return p;
     }
 
-    // Hello, in the language of whoever writes.
+    // At start: her menu button opens the map, her commands are listed.
+    const map = 'https://hub1.xprs.dev/map/';
+    await until(() => tg.setUp.length == 2, 'menu button and commands');
+    final menu = jsonDecode(tg.setUp['setChatMenuButton']!['menu_button']!);
+    expect(menu, {'type': 'web_app', 'text': 'Map', 'web_app': {'url': map}});
+    final commands = jsonDecode(tg.setUp['setMyCommands']!['commands']!) as List;
+    expect(commands.map((c) => c['command']), ['map', 'link', 'whoami', 'unlink']);
+
+    // Hello, in the language of whoever writes, with the map under it.
     var p = photoTo('777', 'hello');
     tg.write(777, 'tester', '/start');
-    expect((await p).caption, contains('<code>${karma.callsign}</code>'));
+    var hello = await p;
+    expect(hello.caption, contains('<code>${karma.callsign}</code>'));
+    expect(hello.caption, startsWith('/map '));
+    expect(jsonDecode(hello.markup), {
+      'inline_keyboard': [
+        [
+          {'text': 'Open the map', 'web_app': {'url': map}}
+        ]
+      ]
+    });
     p = photoTo('555', 'hello pt');
     tg.write(555, 'luso', 'ola', lang: 'pt-br');
-    expect((await p).caption, contains('No XPRS sou'));
+    hello = await p;
+    expect(hello.caption, contains('No XPRS sou'));
+    expect(hello.markup, contains('Abrir o mapa'));
+
+    // The map: on Telegram a banner with the button, on XPRS the address.
+    p = photoTo('777', 'map');
+    tg.write(777, 'tester', '/map');
+    final shown = await p;
+    expect(shown.caption, isEmpty);
+    expect(jsonDecode(shown.markup)['inline_keyboard'][0][0]['web_app']['url'], map);
+    say('/map');
+    await until(() => lastSaid().contains(map), 'the map on XPRS');
+    expect(lastSaid(), isNot(contains("'")));
 
     // Started on Telegram: /link gives a code, written to Karma on XPRS.
     p = photoTo('777', 'code');
     tg.write(777, 'tester', '/link');
-    final code = RegExp(r'<code>/link ([2-9A-Z]{6})</code>').firstMatch((await p).caption)!.group(1)!;
+    final coded = await p;
+    expect(coded.markup, isEmpty, reason: 'only the introduction and the map have a button');
+    final code = RegExp(r'<code>/link ([2-9A-Z]{6})</code>').firstMatch(coded.caption)!.group(1)!;
     p = photoTo('777', 'linked');
     say('/link ${code.toLowerCase()}');
     expect((await p).caption, '<code>X1OWNR</code>');
