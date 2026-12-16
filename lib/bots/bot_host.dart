@@ -436,7 +436,10 @@ class _BotEngine {
         params: [i32, i32, i32], results: [i32],
       )),
       WasmImport('hal', 'http_free', WasmFunction.voidReturn(
-        (int h) => _http.remove(h), params: [i32],
+        (int h) {
+          _http.remove(h);
+        },
+        params: [i32],
       )),
       WasmImport('hal', 'crypto_random', WasmFunction(
         (int p, int n) {
