@@ -225,13 +225,13 @@ void main() {
     // Started on Telegram: /link gives a code, written to Karma on XPRS.
     p = photoTo('777', 'code');
     tg.write(777, 'tester', '/link');
-    final code = RegExp(r'<code>([2-9A-Z]{6})</code>').firstMatch((await p).caption)!.group(1)!;
+    final code = RegExp(r'<code>/link ([2-9A-Z]{6})</code>').firstMatch((await p).caption)!.group(1)!;
     p = photoTo('777', 'linked');
-    say(code.toLowerCase());
+    say('/link ${code.toLowerCase()}');
     expect((await p).caption, '<code>X1OWNR</code>');
     await until(() => aired.any((p) => (p['m'] ?? '').startsWith('All set, you are connected')), 'Linked on XPRS');
 
-    say('whoami');
+    say('/whoami');
     await until(() => lastSaid().contains('@tester'), 'whoami on XPRS');
     p = photoTo('777', 'whoami');
     tg.write(777, 'tester', '/whoami');
@@ -239,7 +239,10 @@ void main() {
 
     // Started on XPRS: link gives the t.me link, /start <code> finishes it
     // from another Telegram account, and the first one is told.
+    // A word without its slash is not a command: she answers with her help.
     say('link');
+    await until(() => lastSaid().contains('send /link'), 'help for a bare word');
+    say('/link');
     await until(() => lastSaid().contains('t.me/XPRSkarmabot?start='), 'the link on XPRS');
     final code2 = RegExp(r'start=([2-9A-Z]{6})').firstMatch(lastSaid())!.group(1)!;
     final moved = photoTo('777', 'moved');
@@ -247,7 +250,7 @@ void main() {
     tg.write(888, 'second', '/start $code2', lang: 'de');
     expect((await p).caption, '<code>X1OWNR</code>');
     expect((await moved).caption, isEmpty);
-    say('whoami');
+    say('/whoami');
     await until(() => lastSaid().contains('@second'), 'the new link');
 
     // A code is used once.
@@ -266,7 +269,7 @@ void main() {
     tg.write(888, 'second', '/unlink', lang: 'de');
     await p;
     await until(() => aired.any((p) => (p['m'] ?? '').contains('was removed')), 'unlink told on XPRS');
-    say('whoami');
+    say('/whoami');
     await until(() => lastSaid().contains('Nothing is connected'), 'no link left');
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 }
