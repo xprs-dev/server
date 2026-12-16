@@ -10,6 +10,10 @@
  *   bot on <CALL> | bot off <CALL>
  *   bot kv <CALL> <key> <file>    put a value in its kv, read from a file
  *                                 (a token stays off the command line)
+ *   bot identity <CALL> <idtype> [values...]
+ *                                 its accounts on other networks (XPRS.md
+ *                                 6.3.3), aired with its key binding; no
+ *                                 values withdraws the kind
  *   bot rekey <CALL> <nsec-file> [length]
  *                                 move a bot onto a key made elsewhere (a
  *                                 vanity key): its script, kv, tables, name
@@ -30,6 +34,7 @@ xprs-server bot module <CALL> <file.wasm>
 xprs-server bot about <CALL> <text...>
 xprs-server bot on <CALL> | bot off <CALL>
 xprs-server bot kv <CALL> <key> <file>
+xprs-server bot identity <CALL> <idtype> [values...]
 xprs-server bot rekey <CALL> <nsec-file> [length]
 Run with the service stopped.''';
 
@@ -101,6 +106,11 @@ Future<int> runBotCli(List<String> args) async {
       files.writeStringSync('kv.json', jsonEncode(kv));
       stdout.writeln('$call: kv ${args[2]} set');
       return 0;
+    case 'identity':
+      if (b == null || args.length < 3) break;
+      await bots.update(call, idtype: args[2], values: args.sublist(3));
+      stdout.writeln('$call: ${args[2]} ${args.length > 3 ? args.sublist(3).join(',') : 'withdrawn'}');
+      return 0;
     case 'rekey':
       if (b == null || args.length < 3) break;
       final f = File(args[2]);
@@ -136,6 +146,9 @@ Future<int> runBotCli(List<String> args) async {
           talk: ob.talk,
           reach: ob.reach,
           perHour: ob.perHour);
+      for (final e in ob.ids.entries) {
+        await bots.update(nb.callsign, idtype: e.key, values: e.value);
+      }
       final wasOn = ob.on;
       await bots.remove(call);
       if (wasOn) await bots.update(nb.callsign, on: true);
