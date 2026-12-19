@@ -68,3 +68,13 @@ journald; uninstall removes it. Reuse the same pattern (own drop-in under
 `*.conf.d/`, named `50-` so admins override with a later name, removed on
 uninstall) for any other system-wide limit the server needs.
 
+## Renaming an option (2026-12-19)
+
+`formerOptionNames` + `_formerNamesRead()` in `lib/config/server_config.dart`:
+an old option name in a config file is read as its new name, and the new name
+wins when both are given. Add a line to the map for any future rename instead
+of writing a second reader; the CLI keeps the old flag beside the new one with
+`hide: true` (`lib/cli/cli.dart`, `public-archiver`). Config files are never
+rewritten by an update, so a former name stays in the map
+(app `docs/renaming-archive.md`).
+

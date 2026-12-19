@@ -11,7 +11,7 @@ What it does:
 |---|---|
 | **Reticulum transport node** | accepts Reticulum clients (Sideband, NomadNet, XPRS apps, ESP32 stations) on TCP 4242, keeps uplinks to the public hubs and forwards for everything it can reach. The same port speaks XPRS as text (XPRS.md 24.4) |
 | **Bridge for local devices** | the XPRS LAN bearer (UDP 4242) and Reticulum LAN discovery, bridged onto the internet path through the core's one receive door |
-| **Public archiver** | keeps public history for others (XPRS.md 12.9.4) |
+| **Public archive** | keeps public history for others (XPRS.md 12.9.4) |
 | **Web chat** | serves the page from [portal](https://github.com/xprs-dev/portal) on HTTP (port 80 by default) with the core's `WebChatApi`: a browser that reaches the server chats with no install. The browser holds the key and signs; the server never sees it |
 
 It has its own identity, an `X3` (fixed station) callsign made on first run,
@@ -222,7 +222,7 @@ config file > built-in default**.
 | `http_address` | `--http-address` | 0.0.0.0 | `127.0.0.1` for this machine only |
 | `rns_port` | `--rns-port` | 4242 | Reticulum TCP port |
 | `hubs` | `--hub host[:port]` (repeat) | the core's list | uplinks |
-| `nickname` | `--nickname` | Archiver | name given to a new identity; a station still named "XPRS server" (the former default) is renamed |
+| `nickname` | `--nickname` | Archive | name given to a new identity; a station still named "XPRS server" (the former default) is renamed |
 | `public_archiver` | `--[no-]public-archiver` | on | keep public history for others |
 | `public_moderators` | `--[no-]public-moderators` | on | honour removals in the Regional and Global rooms by the keys listed at xprs.dev/moderators.json |
 | `data_dir` | `--data-dir` | HOME as it is | identity, archive, settings |
