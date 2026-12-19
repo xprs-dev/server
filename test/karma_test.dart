@@ -165,7 +165,7 @@ class FakeTelegram {
           'message_id': _next,
           'from': {'id': id, 'is_bot': false, 'first_name': first},
           'chat': {'id': chat, 'type': type, 'title': title},
-          'date': 0,
+          'date': 1797666600,
           'text': text,
         },
       });
@@ -406,14 +406,18 @@ void main() {
     expect(tg.sent.last.$2, isNot(contains("'")));
 
     // Telegram to XPRS: the words of TG<id>, carried by her, and the name.
-    tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'the field test starts at nine');
+    tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'the field test\nstarts at nine');
     await until(() => carried.any((p) => p.type == 'message'), 'the words carried in');
     final w = carried.firstWhere((p) => p.type == 'message');
     expect(w['f'], 'TG512345678');
     expect(w['d'], x5);
     expect(w['via'], karma.callsign);
-    expect(w['m'], 'the field test starts at nine');
+    expect(w['m'], 'the field test\u2028starts at nine', reason: 'XPRS lines (7.6)');
     expect(w.has('sig'), isFalse);
+    // Telegram's own id and time of it: a person's own session writes the
+    // same packet for it (XprsTelegram.packetFor with x5).
+    expect(w['zmid'], matches(RegExp(r'^6022650135-[0-9]+$')));
+    expect(w['ts'], '2026-12-19_07:50:00');
     final n = carried.firstWhere((p) => p.type == 'identity');
     expect(n['f'], 'TG512345678');
     expect(n['nick'], 'Ana-Silva');
@@ -462,6 +466,7 @@ void main() {
 
     // Removed from the group: she can say nothing there, so she bridges
     // nothing. Added again, the same X5 comes back.
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
     tg.addedTo(chat, 'Bridge test', status: 'kicked');
     await Future<void>.delayed(const Duration(milliseconds: 400));
     WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
@@ -470,8 +475,14 @@ void main() {
     }));
     await Future<void>.delayed(const Duration(milliseconds: 400));
     expect(tg.sent.length, before + 2);
+    // And the X5 no longer states the group: nothing folds into it, people
+    // there write with their own accounts.
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H'), isNull);
+    // A statement is dated to the second: the next one a second later.
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
     tg.addedTo(chat, 'Bridge test', status: 'member');
     await until(() => tg.sent.length > before + 2, 'her hello again');
     expect(tg.sent.last.$2, contains('<b>$x5</b>'));
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H'), x5);
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 }
