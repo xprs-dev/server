@@ -506,6 +506,20 @@ void main() {
     }));
     await until(() => tg.sent.length > before + 3, 'the answer to Telegram words');
     expect(tg.sentHow.last.replyTo, '$firstId');
+    // Handed again (the server replays a group when it starts): said once.
+    final onceBefore = tg.sent.length;
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'c3d4e6', 'type': 'message', 'call': 'X1ANA0', 'to': '#$x5',
+      'content': 'nine is fine', 'title': '#$x5',
+      'packet': {'f': 'X1ANA0', 'm': 'nine is fine', 'r': xprsIdentifier(w)},
+    }));
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'c3d4e7', 'type': 'message', 'call': 'X1ANA0', 'to': '#$x5',
+      'content': 'and a new one', 'title': '#$x5',
+    }));
+    await until(() => tg.sent.length > onceBefore, 'the new post on Telegram');
+    expect(tg.sent.sublist(onceBefore).map((e) => e.$2),
+        ['<b>X1ANA0</b>: and a new one']);
 
     // A topic is a folder of the X5: made on its first words, named as
     // the topic, stating it; what is said in the folder goes to the topic.
@@ -518,7 +532,7 @@ void main() {
     expect(folder, isNot(x5));
     expect(inTopic['d'], folder);
     expect(inTopic.has('r'), isFalse, reason: 'the topic start is nobody s words');
-    expect(XprsGroups.instance.nickOf(folder!), 'Antennas');
+    await until(() => XprsGroups.instance.nickOf(folder!) == 'Antennas', 'the folder named');
     final sentBefore = tg.sent.length;
     WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
       'id': 'f6a7b8', 'type': 'message', 'call': 'X1ANA0', 'to': '#$folder',
