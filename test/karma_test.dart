@@ -355,13 +355,21 @@ void main() {
     }
     final bots = XprsBots.instance;
     final carried = <XprsPacket>[];
+    final aired = <XprsPacket>[];
+    final me = NostrCrypto.generateKeyPair();
+    var myKey = BigInt.zero;
+    for (final b in HEX.decode(me.privateKeyHex)) {
+      myKey = (myKey << 8) | BigInt.from(b);
+    }
+    final myPub = Uint8List.fromList(
+        HEX.decode(NostrCrypto.derivePublicKey(me.privateKeyHex)));
     XprsBotArchive.root = () => wappPackageStorage(root.path);
     XprsGroups.instance.clear();
     bots
       ..resetForTest()
-      ..air = ((w) async {})
+      ..air = ((w) async => aired.add(XprsPacket.parse(w)!))
       ..airAsIs = ((w) async => carried.add(XprsPacket.parse(w)!))
-      ..keyOf = ((c) => null)
+      ..keyOf = ((c) => c == 'X1ANA0' ? myPub : null)
       ..owners = (() => ['X1OWNR'])
       ..holds = null
       ..handTo = null
@@ -425,6 +433,15 @@ void main() {
     }));
     await until(() => tg.sent.length > before + 1, 'the owner post on Telegram');
     expect(tg.sent.last, ('$chat', '<b>X1OWNR</b>: me too'));
+
+    // On XPRS, /join asks her into the group: she invites the sender.
+    bots.offer(
+        xprsSign(
+            XprsPacket.parse('t:message f:X1ANA0 d:${karma.callsign} '
+                'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch)} m:/join ${x5.toLowerCase()}')!,
+            myKey),
+        bearer: 'lan');
+    await until(() => aired.any((p) => (p['m'] ?? '').startsWith('Done, I invited you')), '/join answered');
 
     // What she carried in does not go back.
     WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
