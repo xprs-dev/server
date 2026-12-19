@@ -23,6 +23,7 @@ import 'package:xprs_core/src/platform/core_host.dart';
 import 'package:xprs_core/src/platform/heartbeat_keep_alive.dart';
 import 'package:xprs_core/src/profile/profile_service.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart';
+import 'package:xprs_core/src/services/firmware/firmware_mirror.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/mesh/mesh_service.dart';
 import 'package:xprs_core/src/services/mqtt/xprs_mqtt_listener_io.dart';
@@ -145,6 +146,10 @@ class Station {
     RnsService.instance.onLinkDown = () => unawaited(_topUpHubs());
     _shareFolders();
     unawaited(_serveCollections());
+    // The released board firmware, kept and served by digest like a phone
+    // does (core firmware_mirror.dart): a server is always on and on the
+    // hubs, the holder a board on the internet finds first.
+    startFirmwareMirror();
   }
 
   final List<XprsServedCollection> _collections = [];
