@@ -196,6 +196,25 @@ void main() {
         () => ServerConfig.resolve(file: {'public_archiver': 'yes'}),
         throwsA(isA<ConfigException>()),
       );
+      expect(
+        () => ServerConfig.resolve(file: {'public_archive': 'yes'}),
+        throwsA(isA<ConfigException>()),
+      );
+    });
+
+    test('the former name public_archiver is still read', () {
+      // A config written before 2026-12-19 keeps working.
+      final old = ServerConfig.resolve(file: {'public_archiver': false});
+      expect(old.publicArchiver, isFalse);
+      expect(old.sources['public_archive'], 'config file');
+      // Both given: the new name wins.
+      final both = ServerConfig.resolve(
+          file: {'public_archiver': false, 'public_archive': true});
+      expect(both.publicArchiver, isTrue);
+      // The command line's old flag still overrides the file.
+      final cli = ServerConfig.resolve(
+          file: {'public_archive': true}, cli: {'public_archiver': false});
+      expect(cli.publicArchiver, isFalse);
     });
 
     test('there is no option to serve another page', () {
@@ -330,6 +349,8 @@ void main() {
       expect(i.command, 'print-config');
       expect(i.overrides['public_archiver'], false);
       expect(i.overrides['public_moderators'], false);
+      expect(parseInvocation(['print-config', '--no-public-archive'])
+          .overrides['public_archive'], false);
       expect(i.overrides['data_dir'], '/d');
       expect(i.overrides['log_file'], '/l');
       expect(i.configPath, '/c.yaml');

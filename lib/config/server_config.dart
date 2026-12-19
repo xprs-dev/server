@@ -145,7 +145,7 @@ class ServerConfig {
     'hubs',
     'nickname',
     'data_dir',
-    'public_archiver',
+    'public_archive',
     'public_moderators',
     'log_file',
     'public_name',
@@ -184,7 +184,7 @@ class ServerConfig {
     'hubs': <String>[],
     'nickname': defaultNickname,
     'data_dir': null,
-    'public_archiver': true,
+    'public_archive': true,
     'public_moderators': true,
     'log_file': null,
     'public_name': true,
@@ -215,7 +215,7 @@ class ServerConfig {
     final values = Map<String, Object?>.of(_defaults);
     final src = {for (final k in keys) k: 'default'};
     void layer(Map<String, Object?> m, String from) {
-      final clean = _validate(m, from);
+      final clean = _validate(_formerNamesRead(m), from);
       for (final e in clean.entries) {
         values[e.key] = e.value;
         src[e.key] = from;
@@ -231,7 +231,7 @@ class ServerConfig {
       hubs: List<String>.unmodifiable(values['hubs'] as List<String>),
       nickname: values['nickname'] as String,
       dataDir: values['data_dir'] as String?,
-      publicArchiver: values['public_archiver'] as bool,
+      publicArchiver: values['public_archive'] as bool,
       publicModerators: values['public_moderators'] as bool,
       logFile: values['log_file'] as String?,
       publicName: values['public_name'] as bool,
@@ -272,7 +272,7 @@ class ServerConfig {
       'hubs': hubs.isEmpty ? "[] (the core's list)" : hubs,
       'nickname': nickname,
       'data_dir': dataDir ?? '(HOME as it is)',
-      'public_archiver': publicArchiver,
+      'public_archive': publicArchiver,
       'public_moderators': publicModerators,
       'log_file': logFile ?? '(stdout only)',
       'public_name': publicName,
@@ -302,6 +302,27 @@ class ServerConfig {
   }
 }
 
+/// Options renamed, old name to new. A config file or a command line written
+/// before the rename keeps working: the old name is read as the new one, and
+/// the new one wins when both are given. New installations write the new
+/// name only. `public_archiver` became `public_archive` on 2026-12-19, when
+/// the machine was renamed from "archiver" to "archive" in everything people
+/// read (app docs/renaming-archive.md). Kept as long as servers configured
+/// before then run: unlike the API's old path, a config file is never
+/// rewritten by an update.
+const formerOptionNames = <String, String>{'public_archiver': 'public_archive'};
+
+Map<String, Object?> _formerNamesRead(Map<String, Object?> m) {
+  if (!formerOptionNames.keys.any(m.containsKey)) return m;
+  final out = Map<String, Object?>.of(m);
+  formerOptionNames.forEach((old, now) {
+    final v = out.remove(old);
+    if (!m.containsKey(old) || out.containsKey(now)) return;
+    out[now] = v;
+  });
+  return out;
+}
+
 Map<String, Object?> _validate(Map<String, Object?> m, String from) {
   final out = <String, Object?>{};
   for (final e in m.entries) {
@@ -322,7 +343,7 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
       case 'rns_port':
         if (v is! int || v < 1 || v > 65535) throw bad('a port, 1-65535');
         out[k] = v;
-      case 'public_archiver':
+      case 'public_archive':
       case 'public_moderators':
       case 'public_name':
       case 'upnp':
@@ -631,8 +652,8 @@ http_port: $httpPort
 # the callsign alone. setup asks for one.
 # nickname: Rooftop Lisbon
 
-# Keep public history for other stations (an archiver).
-# public_archiver: true
+# Keep public history for other stations (an archive).
+# public_archive: true
 
 # Honour the moderators of the Regional and Global rooms: a message removed
 # by a key listed at https://xprs.dev/moderators.json is dropped from what

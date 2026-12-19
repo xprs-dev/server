@@ -125,7 +125,7 @@ class TtyTerm extends SetupTerm {
     stdout.writeln();
     stdout.writeln(
       '   ${_s.bold('XPRS server')} ${_s.dim(version)}  '
-      '${_s.dim('Reticulum node ${_s.dot} archiver ${_s.dot} web chat ${_s.dot} world maps')}',
+      '${_s.dim('Reticulum node ${_s.dot} archive ${_s.dot} web chat ${_s.dot} world maps')}',
     );
   }
 

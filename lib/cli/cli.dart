@@ -132,10 +132,12 @@ ArgParser buildParser() => ArgParser()
   ..addOption('nickname', help: 'station name (default: none, the callsign alone)')
   ..addOption('data-dir', help: "the server's own HOME (identity, archive)")
   ..addFlag(
-    'public-archiver',
+    'public-archive',
     help: 'keep public history for others (default on)',
     defaultsTo: null,
   )
+  // The old name, read as the new one (server_config.dart formerOptionNames).
+  ..addFlag('public-archiver', defaultsTo: null, hide: true)
   ..addFlag(
     'public-moderators',
     help: "honour the public rooms' moderators listed at xprs.dev (default on)",
@@ -277,6 +279,9 @@ Invocation parseInvocation(List<String> argv) {
   if (r.wasParsed('data-dir')) o['data_dir'] = r['data-dir'];
   if (r.wasParsed('public-archiver')) {
     o['public_archiver'] = r['public-archiver'];
+  }
+  if (r.wasParsed('public-archive')) {
+    o['public_archive'] = r['public-archive'];
   }
   if (r.wasParsed('public-moderators')) {
     o['public_moderators'] = r['public-moderators'];
