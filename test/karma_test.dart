@@ -19,9 +19,11 @@ import 'package:hex/hex.dart';
 import 'package:reticulum/src/util/nostr_crypto.dart';
 import 'package:test/test.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart' show wappPackageStorage;
+import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
+import 'package:xprs_core/src/services/xprs/xprs_groups.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/xprs/xprs_vocab.dart';
@@ -138,6 +140,34 @@ class FakeTelegram {
     _arrived?.complete();
     _arrived = null;
   }
+
+  void _push(Map<String, Object?> update) {
+    _queue.add({'update_id': _next++, ...update});
+    _arrived?.complete();
+    _arrived = null;
+  }
+
+  /// The bot was made a member (or admin) of group chat [chat].
+  void addedTo(int chat, String title, {String type = 'supergroup'}) =>
+      _push({
+        'my_chat_member': {
+          'chat': {'id': chat, 'type': type, 'title': title},
+          'new_chat_member': {'status': 'administrator'},
+        },
+      });
+
+  /// Somebody writes in group chat [chat].
+  void writeIn(int chat, String title, int id, String first, String text,
+          {String type = 'supergroup'}) =>
+      _push({
+        'message': {
+          'message_id': _next,
+          'from': {'id': id, 'is_bot': false, 'first_name': first},
+          'chat': {'id': chat, 'type': type, 'title': title},
+          'date': 0,
+          'text': text,
+        },
+      });
 }
 
 void main() {
@@ -307,5 +337,101 @@ void main() {
     await until(() => aired.any((p) => (p['m'] ?? '').contains('was removed')), 'unlink told on XPRS');
     say('/whoami');
     await until(() => lastSaid().contains('Nothing is connected'), 'no link left');
+  }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
+
+  test('Karma bridges a Telegram group and its XPRS group, both ways', () async {
+    final root = await Directory.systemTemp.createTemp('karma-');
+    final tg = FakeTelegram();
+    await tg.start();
+    addTearDown(() async {
+      await ServerBots.instance.stop();
+      XprsBots.instance.resetForTest();
+      XprsBotArchive.closeAll();
+      await tg.server.close(force: true);
+      await root.delete(recursive: true);
+    });
+    if (Platform.environment['KARMA_LOG'] != null) {
+      LogService.instance.onLine = (l) => print('LOG $l');
+    }
+    final bots = XprsBots.instance;
+    final carried = <XprsPacket>[];
+    XprsBotArchive.root = () => wappPackageStorage(root.path);
+    XprsGroups.instance.clear();
+    bots
+      ..resetForTest()
+      ..air = ((w) async {})
+      ..airAsIs = ((w) async => carried.add(XprsPacket.parse(w)!))
+      ..keyOf = ((c) => null)
+      ..owners = (() => ['X1OWNR'])
+      ..holds = null
+      ..handTo = null
+      ..receiptHolders = null
+      ..bind = null
+      ..lx = null;
+
+    Future<void> until(bool Function() done, [String what = '']) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(done(), isTrue, reason: 'waited for $what');
+    }
+
+    final karma = (await bots.create(nick: 'Karma', runner: kServerRunner))!;
+    final a = XprsBotArchive.of(karma.callsign)!;
+    a.putBuild('', module.readAsBytesSync(), const []);
+    a.files.writeStringSync('kv.json',
+        jsonEncode({'telegram_token': 'TEST', 'telegram_api': tg.api}));
+    await bots.update(karma.callsign, on: true);
+    await ServerBots.instance.start();
+    await until(() => tg.setUp.length == 2, 'her start');
+
+    // Added to a group: she founds its X5, states the Telegram group, and
+    // says so there.
+    const chat = -1006022650135;
+    tg.addedTo(chat, 'Bridge test');
+    await until(() => tg.sent.any((s) => s.$1 == '$chat'), 'her hello in the group');
+    final x5 = RegExp(r'<b>(X5[0-9A-Z]+)</b>')
+        .firstMatch(tg.sent.lastWhere((s) => s.$1 == '$chat').$2)!
+        .group(1)!;
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H'), x5);
+    expect(tg.sent.last.$2, isNot(contains("'")));
+
+    // Telegram to XPRS: the words of TG<id>, carried by her, and the name.
+    tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'the field test starts at nine');
+    await until(() => carried.any((p) => p.type == 'message'), 'the words carried in');
+    final w = carried.firstWhere((p) => p.type == 'message');
+    expect(w['f'], 'TG512345678');
+    expect(w['d'], x5);
+    expect(w['via'], karma.callsign);
+    expect(w['m'], 'the field test starts at nine');
+    expect(w.has('sig'), isFalse);
+    final n = carried.firstWhere((p) => p.type == 'identity');
+    expect(n['f'], 'TG512345678');
+    expect(n['nick'], 'Ana-Silva');
+
+    // XPRS to Telegram: a post in the X5, said in the group.
+    final before = tg.sent.length;
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'a1b2c3', 'type': 'message', 'call': 'X1ANA0', 'to': '#$x5',
+      'content': 'see you there <3', 'title': '#$x5',
+    }));
+    await until(() => tg.sent.length > before, 'the post on Telegram');
+    expect(tg.sent.last, ('$chat', '<b>X1ANA0</b>: see you there &lt;3'));
+
+    // Her owner's posts too: a bridge carries everybody's words.
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'b2c3d4', 'type': 'message', 'call': 'X1OWNR', 'to': '#$x5',
+      'content': 'me too', 'title': '#$x5',
+    }));
+    await until(() => tg.sent.length > before + 1, 'the owner post on Telegram');
+    expect(tg.sent.last, ('$chat', '<b>X1OWNR</b>: me too'));
+
+    // What she carried in does not go back.
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'd4e5f6', 'type': 'message', 'from': 'TG512345678', 'to': '#$x5',
+      'packet': {'f': 'TG512345678', 'm': 'the field test', 'via': karma.callsign},
+    }));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(tg.sent.length, before + 2);
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 }
