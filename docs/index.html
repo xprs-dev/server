@@ -490,6 +490,11 @@ the previous version if the new one does not start. You can switch this off in
 <pre>xprs-server --version
 sudo xprs-server update --dry-run     # what is on GitHub, change nothing
 sudo xprs-server update               # install it now</pre>
+<p>The station also keeps the released firmware for XPRS boards (ESP32
+stations) and offers it over Reticulum and the LAN, so boards near it or on
+the same hubs update from it by themselves. It checks every image against the
+project's signing key, keeps only the newest set (a few megabytes per board)
+and reads the release list when it starts and every six hours.</p>
 
 <h2 id="backup"><a href="#backup">Backup and moving</a></h2>
 <p>The station's identity (its key, so its callsign and its name) and its
