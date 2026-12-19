@@ -30,8 +30,10 @@ import 'package:xprs_core/src/profile/profile_storage.dart';
 import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
+import 'package:xprs_core/src/services/xprs/xprs_bot_groups.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
+import 'package:xprs_core/src/services/xprs/xprs_presence.dart' show xprsNetworkOf;
 
 /// The runner word the server writes on the bots it runs.
 const String kServerRunner = 'server';
@@ -330,7 +332,9 @@ class _BotEngine {
       WasmImport('hal', 'event_subscribe', WasmFunction(
         (int p, int n) {
           final t = _readStr(p, n);
-          if (t != XprsBots.topic) return -1;
+          // Its own packets, and the posts of the groups it reads
+          // (watch_groups).
+          if (t != XprsBots.topic && t != 'xprs.message') return -1;
           return WappEventBroker.instance.subscribe(engineId, t);
         },
         params: [i32, i32], results: [i32],
@@ -463,10 +467,25 @@ class _BotEngine {
           } catch (_) {
             return -1;
           }
-          if ((pk['f'] ?? '').toUpperCase() != call) return -2;
+          final f = (pk['f'] ?? '').toUpperCase();
+          // Another network's words, carried in as a gateway (9.11.5).
+          if (f != call && xprsNetworkOf(f) != null) {
+            return XprsBots.instance.say(pk.encode(), gateway: call);
+          }
+          if (f != call) return -2;
           return XprsBots.instance.say(pk.encode());
         },
         params: [i32, i32], results: [i32],
+      )),
+      // What the bot does about closed groups, with its own key (core
+      // xprsBotGroup): the JSON answer, or minus the size it needs.
+      WasmImport('hal', 'bot_group', WasmFunction(
+        (int p, int n, int o, int cap) {
+          final bytes = utf8.encode(xprsBotGroup(call, _readStr(p, n)));
+          if (bytes.length > cap) return -bytes.length;
+          return _writeBytes(o, cap, bytes);
+        },
+        params: [i32, i32, i32, i32], results: [i32],
       )),
       // Moderating is the owner's own station, and this host has none.
       WasmImport('hal', 'xprs_group_moderate', WasmFunction(
