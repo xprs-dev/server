@@ -498,6 +498,14 @@ void main() {
     }));
     await until(() => tg.sent.length > before + 2, 'the XPRS answer on Telegram');
     expect(tg.sentHow.last.replyTo, '$hers');
+    // So is an answer to words carried from Telegram.
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'c3d4e6', 'type': 'message', 'call': 'X1ANA0', 'to': '#$x5',
+      'content': 'nine is fine', 'title': '#$x5',
+      'packet': {'f': 'X1ANA0', 'm': 'nine is fine', 'r': xprsIdentifier(w)},
+    }));
+    await until(() => tg.sent.length > before + 3, 'the answer to Telegram words');
+    expect(tg.sentHow.last.replyTo, '$firstId');
 
     // A topic is a folder of the X5: made on its first words, named as
     // the topic, stating it; what is said in the folder goes to the topic.
