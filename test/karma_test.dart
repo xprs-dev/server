@@ -21,9 +21,11 @@ import 'package:test/test.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart' show wappPackageStorage;
 import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/log_service.dart';
+import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_groups.dart';
+import 'package:xprs_core/src/services/xprs/xprs_id.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/xprs/xprs_vocab.dart';
@@ -39,6 +41,9 @@ class FakeTelegram {
   late HttpServer server;
   final List<Map<String, Object?>> _queue = [];
   final List<(String chat, String text)> sent = [];
+
+  /// Of each message sent: its topic and what it answers ('' for none).
+  final List<({String thread, String replyTo, int id})> sentHow = [];
   final List<Photo> photos = [];
   final Set<String> refusePhotos = {};
   /// What she set up at start: method name to its parameters.
@@ -64,7 +69,15 @@ class FakeTelegram {
       } else if (path.endsWith('/setChatMenuButton') || path.endsWith('/setMyCommands')) {
         setUp[path.substring(path.lastIndexOf('/') + 1)] = req.uri.queryParameters;
       } else if (path.endsWith('/sendMessage')) {
-        sent.add((req.uri.queryParameters['chat_id'] ?? '', req.uri.queryParameters['text'] ?? ''));
+        final q = req.uri.queryParameters;
+        sent.add((q['chat_id'] ?? '', q['text'] ?? ''));
+        final id = 9000 + sent.length;
+        sentHow.add((
+          thread: q['message_thread_id'] ?? '',
+          replyTo: q['reply_to_message_id'] ?? '',
+          id: id,
+        ));
+        result = {'message_id': id};
       } else if (path.endsWith('/sendPhoto')) {
         final type = req.headers.contentType;
         final body = Uint8List.fromList(
@@ -157,18 +170,39 @@ class FakeTelegram {
         },
       });
 
-  /// Somebody writes in group chat [chat].
-  void writeIn(int chat, String title, int id, String first, String text,
-          {String type = 'supergroup'}) =>
-      _push({
-        'message': {
-          'message_id': _next,
-          'from': {'id': id, 'is_bot': false, 'first_name': first},
-          'chat': {'id': chat, 'type': type, 'title': title},
-          'date': 1797666600,
-          'text': text,
-        },
-      });
+  /// Somebody writes in group chat [chat]: the message's id. [replyTo]
+  /// answers a message (written by a bot when [replyToBot]); [topic] is
+  /// a topic of a group split into topics, named [topicName].
+  int writeIn(int chat, String title, int id, String first, String text,
+      {String type = 'supergroup',
+      int? replyTo,
+      bool replyToBot = false,
+      int? topic,
+      String topicName = ''}) {
+    final mid = _next;
+    _push({
+      'message': {
+        'message_id': mid,
+        'from': {'id': id, 'is_bot': false, 'first_name': first},
+        'chat': {'id': chat, 'type': type, 'title': title},
+        'date': 1797666600,
+        'text': text,
+        if (topic != null) 'is_topic_message': true,
+        if (topic != null) 'message_thread_id': topic,
+        if (replyTo != null)
+          'reply_to_message': {
+            'message_id': replyTo,
+            'from': {'id': replyToBot ? 1 : 7, 'is_bot': replyToBot},
+          }
+        else if (topic != null)
+          'reply_to_message': {
+            'message_id': topic,
+            'forum_topic_created': {'name': topicName},
+          },
+      },
+    });
+    return mid;
+  }
 }
 
 void main() {
@@ -366,6 +400,9 @@ void main() {
         HEX.decode(NostrCrypto.derivePublicKey(me.privateKeyHex)));
     XprsBotArchive.root = () => wappPackageStorage(root.path);
     XprsGroups.instance.clear();
+    // What she carries is kept here (12): a reply names the copy held.
+    XprsArchive.instance.init('${root.path}/archive.zx');
+    addTearDown(XprsArchive.instance.close);
     bots
       ..resetForTest()
       ..air = ((w) async => aired.add(XprsPacket.parse(w)!))
@@ -406,7 +443,8 @@ void main() {
     expect(tg.sent.last.$2, isNot(contains("'")));
 
     // Telegram to XPRS: the words of TG<id>, carried by her, and the name.
-    tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'the field test\nstarts at nine');
+    final firstId = tg.writeIn(
+        chat, 'Bridge test', 512345678, 'Ana Silva', 'the field test\nstarts at nine');
     await until(() => carried.any((p) => p.type == 'message'), 'the words carried in');
     final w = carried.firstWhere((p) => p.type == 'message');
     expect(w['f'], 'TG512345678');
@@ -439,6 +477,49 @@ void main() {
     await until(() => tg.sent.length > before + 1, 'the owner post on Telegram');
     expect(tg.sent.last, ('$chat', '<b>X1OWNR</b>: me too'));
 
+    // A reply on Telegram names what it answers as every carrier does: the
+    // copy of a Telegram message held here, or the XPRS message she put
+    // there.
+    tg.writeIn(chat, 'Bridge test', 512345679, 'Rui', 'agreed', replyTo: firstId);
+    await until(() => carried.any((p) => p['m'] == 'agreed'), 'the reply carried');
+    expect(carried.lastWhere((p) => p['m'] == 'agreed')['r'], xprsIdentifier(w));
+    await until(() => tg.sentHow.length >= before + 2, 'Telegram named her post');
+    final hers = tg.sentHow[before].id;
+    tg.writeIn(chat, 'Bridge test', 512345679, 'Rui', 'nice one',
+        replyTo: hers, replyToBot: true);
+    await until(() => carried.any((p) => p['m'] == 'nice one'), 'the reply to her carried');
+    expect(carried.lastWhere((p) => p['m'] == 'nice one')['r'], 'a1b2c3');
+
+    // And an answer on XPRS to her post is an answer on Telegram.
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'c3d4e5', 'type': 'message', 'call': 'X1ANA0', 'to': '#$x5',
+      'content': 'yes', 'title': '#$x5',
+      'packet': {'f': 'X1ANA0', 'm': 'yes', 'r': 'a1b2c3'},
+    }));
+    await until(() => tg.sent.length > before + 2, 'the XPRS answer on Telegram');
+    expect(tg.sentHow.last.replyTo, '$hers');
+
+    // A topic is a folder of the X5: made on its first words, named as
+    // the topic, stating it; what is said in the folder goes to the topic.
+    tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'antenna tuned',
+        topic: 57, topicName: 'Antennas');
+    await until(() => carried.any((p) => p['m'] == 'antenna tuned'), 'the topic words');
+    final inTopic = carried.lastWhere((p) => p['m'] == 'antenna tuned');
+    final folder = XprsGroups.instance.statingGroup('telegram', 'TG6022650135H57');
+    expect(folder, isNotNull);
+    expect(folder, isNot(x5));
+    expect(inTopic['d'], folder);
+    expect(inTopic.has('r'), isFalse, reason: 'the topic start is nobody s words');
+    expect(XprsGroups.instance.nickOf(folder!), 'Antennas');
+    final sentBefore = tg.sent.length;
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'f6a7b8', 'type': 'message', 'call': 'X1ANA0', 'to': '#$folder',
+      'content': 'great', 'title': '#$folder',
+    }));
+    await until(() => tg.sent.length > sentBefore, 'the folder post on Telegram');
+    expect(tg.sent.last, ('$chat', '<b>X1ANA0</b>: great'));
+    expect(tg.sentHow.last.thread, '57');
+
     // Unsigned, anybody could be writing in that callsign: refused.
     bots.offer(
         XprsPacket.parse('t:message f:X1EVE0 d:${karma.callsign} '
@@ -457,12 +538,13 @@ void main() {
     await until(() => aired.any((p) => (p['m'] ?? '').startsWith('Done, I invited you')), '/join answered');
 
     // What she carried in does not go back.
+    final settled = tg.sent.length;
     WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
       'id': 'd4e5f6', 'type': 'message', 'from': 'TG512345678', 'to': '#$x5',
       'packet': {'f': 'TG512345678', 'm': 'the field test', 'via': karma.callsign},
     }));
     await Future<void>.delayed(const Duration(milliseconds: 400));
-    expect(tg.sent.length, before + 2);
+    expect(tg.sent.length, settled);
 
     // Removed from the group: she can say nothing there, so she bridges
     // nothing. Added again, the same X5 comes back.
@@ -474,14 +556,14 @@ void main() {
       'content': 'anyone there?', 'title': '#$x5',
     }));
     await Future<void>.delayed(const Duration(milliseconds: 400));
-    expect(tg.sent.length, before + 2);
+    expect(tg.sent.length, settled);
     // And the X5 no longer states the group: nothing folds into it, people
     // there write with their own accounts.
     expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H'), isNull);
     // A statement is dated to the second: the next one a second later.
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     tg.addedTo(chat, 'Bridge test', status: 'member');
-    await until(() => tg.sent.length > before + 2, 'her hello again');
+    await until(() => tg.sent.length > settled, 'her hello again');
     expect(tg.sent.last.$2, contains('<b>$x5</b>'));
     expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H'), x5);
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
