@@ -435,6 +435,14 @@ void main() {
     await until(() => tg.sent.length > before + 1, 'the owner post on Telegram');
     expect(tg.sent.last, ('$chat', '<b>X1OWNR</b>: me too'));
 
+    // Unsigned, anybody could be writing in that callsign: refused.
+    bots.offer(
+        XprsPacket.parse('t:message f:X1EVE0 d:${karma.callsign} '
+            'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch)} m:/join $x5')!,
+        bearer: 'lan');
+    await until(() => aired.any((p) => (p['m'] ?? '').startsWith('I could not check')), 'unsigned /join refused');
+    expect(XprsGroups.instance.rosterOf(x5).roles['X1EVE0'], isNull);
+
     // On XPRS, /join asks her into the group: she invites the sender.
     bots.offer(
         xprsSign(
