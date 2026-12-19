@@ -148,11 +148,12 @@ class FakeTelegram {
   }
 
   /// The bot was made a member (or admin) of group chat [chat].
-  void addedTo(int chat, String title, {String type = 'supergroup'}) =>
+  void addedTo(int chat, String title,
+          {String type = 'supergroup', String status = 'administrator'}) =>
       _push({
         'my_chat_member': {
           'chat': {'id': chat, 'type': type, 'title': title},
-          'new_chat_member': {'status': 'administrator'},
+          'new_chat_member': {'status': status},
         },
       });
 
@@ -450,5 +451,19 @@ void main() {
     }));
     await Future<void>.delayed(const Duration(milliseconds: 400));
     expect(tg.sent.length, before + 2);
+
+    // Removed from the group: she can say nothing there, so she bridges
+    // nothing. Added again, the same X5 comes back.
+    tg.addedTo(chat, 'Bridge test', status: 'kicked');
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'e5f6a7', 'type': 'message', 'call': 'X1ANA0', 'to': '#$x5',
+      'content': 'anyone there?', 'title': '#$x5',
+    }));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(tg.sent.length, before + 2);
+    tg.addedTo(chat, 'Bridge test', status: 'member');
+    await until(() => tg.sent.length > before + 2, 'her hello again');
+    expect(tg.sent.last.$2, contains('<b>$x5</b>'));
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 }
