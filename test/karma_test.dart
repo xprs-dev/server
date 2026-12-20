@@ -42,6 +42,9 @@ class FakeTelegram {
   final List<Map<String, Object?>> _queue = [];
   final List<(String chat, String text)> sent = [];
 
+  /// Of each message sent: its reply_markup ('' for none).
+  final List<String> sentMarkup = [];
+
   /// Of each message sent: its topic and what it answers ('' for none).
   final List<({String thread, String replyTo, int id})> sentHow = [];
   final List<Photo> photos = [];
@@ -71,6 +74,7 @@ class FakeTelegram {
       } else if (path.endsWith('/sendMessage')) {
         final q = req.uri.queryParameters;
         sent.add((q['chat_id'] ?? '', q['text'] ?? ''));
+        sentMarkup.add(q['reply_markup'] ?? '');
         final id = 9000 + sent.length;
         sentHow.add((
           thread: q['message_thread_id'] ?? '',
@@ -290,7 +294,7 @@ void main() {
     final menu = jsonDecode(tg.setUp['setChatMenuButton']!['menu_button']!);
     expect(menu, {'type': 'web_app', 'text': 'Map', 'web_app': {'url': map}});
     final commands = jsonDecode(tg.setUp['setMyCommands']!['commands']!) as List;
-    expect(commands.map((c) => c['command']), ['map', 'link', 'whoami', 'unlink']);
+    expect(commands.map((c) => c['command']), ['map', 'link', 'whoami', 'unlink', 'games']);
 
     // Hello, in the language of whoever writes, with the map under it.
     var p = photoTo('777', 'hello');
@@ -588,5 +592,167 @@ void main() {
     await until(() => tg.sent.length > settled, 'her hello again');
     expect(tg.sent.last.$2, contains('<b>$x5</b>'));
     expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H'), x5);
+  }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
+
+  test('Karma plays Guess the number, on Telegram and on XPRS', () async {
+    final root = await Directory.systemTemp.createTemp('karma-');
+    final tg = FakeTelegram();
+    await tg.start();
+    addTearDown(() async {
+      await ServerBots.instance.stop();
+      XprsBots.instance.resetForTest();
+      XprsBotArchive.closeAll();
+      await tg.server.close(force: true);
+      await root.delete(recursive: true);
+    });
+    final bots = XprsBots.instance;
+    final aired = <XprsPacket>[];
+    final me = NostrCrypto.generateKeyPair();
+    var myKey = BigInt.zero;
+    for (final b in HEX.decode(me.privateKeyHex)) {
+      myKey = (myKey << 8) | BigInt.from(b);
+    }
+    final myPub = Uint8List.fromList(
+        HEX.decode(NostrCrypto.derivePublicKey(me.privateKeyHex)));
+    XprsBotArchive.root = () => wappPackageStorage(root.path);
+    bots
+      ..resetForTest()
+      ..air = ((w) async => aired.add(XprsPacket.parse(w)!))
+      ..keyOf = ((c) => c == 'X1OWNR' ? myPub : null)
+      ..owners = (() => ['X1OWNR'])
+      ..holds = null
+      ..handTo = null
+      ..receiptHolders = null
+      ..bind = null
+      ..lx = null;
+
+    Future<void> until(bool Function() done, [String what = '']) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(done(), isTrue, reason: 'waited for $what');
+    }
+
+    final karma = (await bots.create(nick: 'Karma', runner: kServerRunner))!;
+    final a = XprsBotArchive.of(karma.callsign)!;
+    a.putBuild('', module.readAsBytesSync(), const []);
+    a.files.writeStringSync('kv.json',
+        jsonEncode({'telegram_token': 'TEST', 'telegram_api': tg.api}));
+    await bots.update(karma.callsign, on: true);
+    await ServerBots.instance.start();
+    await until(() => tg.setUp.length == 2, 'her start');
+
+    // One line written on Telegram, and what she answered: words, buttons.
+    Future<(String, String)> ask(String text, {int id = 321, String lang = 'en'}) async {
+      final before = tg.sent.length;
+      tg.write(id, 'player', text, lang: lang);
+      await until(() => tg.sent.length > before, 'an answer to "$text"');
+      expect(tg.sent.last.$1, '$id');
+      return (tg.sent.last.$2, tg.sentMarkup.last);
+    }
+
+    // /games: the list as keyboard buttons.
+    var (said, markup) = await ask('/games');
+    expect(said, contains('Pick a game'));
+    expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Guess the number');
+
+    // A tap on the button starts a round; the keyboard goes away.
+    (said, markup) = await ask('Guess the number');
+    expect(said, contains('5 guesses'));
+    expect(jsonDecode(markup), {'remove_keyboard': true});
+
+    // What is no guess costs nothing.
+    (said, _) = await ask('fifty');
+    expect(said, 'Send me a number from 1 to 100.');
+    (said, _) = await ask('150');
+    expect(said, 'Send me a number from 1 to 100.');
+
+    // Halving: each answer narrows it, a guess outside what she ruled out
+    // costs nothing, and five guesses end the round either way.
+    var won = 0, lost = 0;
+    for (var round = 0; round < 40 && (won == 0 || lost == 0); round += 1) {
+      if (round > 0) {
+        (said, _) = await ask('Guess the number');
+        expect(said, contains('5 guesses'));
+      }
+      var lo = 1, hi = 100;
+      for (var g = 1; g <= 5; g += 1) {
+        final n = (lo + hi) ~/ 2;
+        (said, markup) = await ask('$n');
+        if (said.startsWith('Higher!')) {
+          lo = n + 1;
+        } else if (said.startsWith('Lower!')) {
+          hi = n - 1;
+        } else if (said.startsWith('Yes, it was $n!') || said.startsWith('Wow, $n at the first try')) {
+          won += 1;
+          expect(said, g == 1 ? contains('first try') : contains('in $g guesses'));
+          expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Guess the number');
+          break;
+        } else {
+          expect(g, 5, reason: 'only the fifth wrong guess ends it: $said');
+          final m = RegExp(r'^Out of guesses! The number was (\d+)\.').firstMatch(said)!;
+          final secret = int.parse(m.group(1)!);
+          expect(secret, isNot(n));
+          expect(secret >= lo && secret <= hi, isTrue, reason: 'her answers were true');
+          expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Guess the number');
+          lost += 1;
+          break;
+        }
+        expect(said, g == 4 ? contains('Last guess') : contains('${5 - g} guesses left'));
+        if (g == 1 && round == 0) {
+          final out = lo > 1 ? lo - 1 : hi + 1;
+          (said, _) = await ask('$out');
+          expect(said, 'It is between $lo and $hi, remember? Try a number in there.');
+        }
+      }
+    }
+    expect(won, greaterThan(0), reason: 'halving wins about one round in three');
+    expect(lost, greaterThan(0));
+
+    // /stop ends a round and tells the number.
+    await ask('Guess the number');
+    (said, markup) = await ask('/stop');
+    expect(said, matches(RegExp(r'The number was \d+\.')));
+    expect(jsonDecode(markup), {'remove_keyboard': true});
+
+    // Another command in a round ends it and runs as usual: a number
+    // after it is no guess any more.
+    await ask('Guess the number');
+    final photos = tg.photos.length;
+    tg.write(321, 'player', '/map');
+    await until(() => tg.photos.length > photos, 'the map banner');
+    final sent = tg.sent.length;
+    tg.write(321, 'player', '42');
+    await until(() => tg.photos.length > photos + 1, 'her hello, not a guess');
+    expect(tg.sent.length, sent);
+
+    // In the language of whoever plays.
+    (said, markup) = await ask('/games', id: 654, lang: 'de');
+    expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Errate die Zahl');
+    (said, _) = await ask('Errate die Zahl', id: 654, lang: 'de');
+    expect(said, contains('5 Versuche'));
+
+    // On XPRS: the same game in words.
+    var ts = 0;
+    String lastSaid() => aired.lastWhere((p) => p.type == 'message')['m'] ?? '';
+    Future<String> say(String text) async {
+      final before = aired.where((p) => p.type == 'message').length;
+      await bots.offer(
+          xprsSign(
+              XprsPacket.parse('t:message f:X1OWNR d:${karma.callsign} '
+                  'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch + 1000 * ts)} m:$text')!,
+              myKey),
+          bearer: 'lan');
+      ts += 1;
+      await until(() => aired.where((p) => p.type == 'message').length > before, 'XPRS answer to $text');
+      return lastSaid();
+    }
+
+    expect(await say('/games'), contains('Send 1 for Guess the number'));
+    expect(await say('1'), contains('5 guesses'));
+    expect(await say('50'), matches(RegExp(r'^(Higher!|Lower!|Wow, 50)')));
+    expect(await say('/stop'), matches(RegExp(r'The number was \d+\.')));
+    expect(await say('/help'), contains('/games'));
+    expect(aired.where((p) => p.type == 'message').every((p) => !(p['m'] ?? '').contains("'")), isTrue);
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 }
