@@ -71,6 +71,8 @@ class FakeTelegram {
         result = List.of(_queue);
       } else if (path.endsWith('/setChatMenuButton') || path.endsWith('/setMyCommands')) {
         setUp[path.substring(path.lastIndexOf('/') + 1)] = req.uri.queryParameters;
+      } else if (path.endsWith('/answerCallbackQuery')) {
+        answered++;
       } else if (path.endsWith('/sendMessage')) {
         final q = req.uri.queryParameters;
         sent.add((q['chat_id'] ?? '', q['text'] ?? ''));
@@ -157,6 +159,23 @@ class FakeTelegram {
     _arrived?.complete();
     _arrived = null;
   }
+
+  /// A person taps a button under a message of hers in their private
+  /// chat: Telegram hands her the button's data.
+  void tap(int id, String data, {String lang = 'en'}) => _push({
+        'callback_query': {
+          'id': 'q$_next',
+          'from': {'id': id, 'is_bot': false, 'first_name': 'T', 'language_code': lang},
+          'message': {
+            'message_id': 1,
+            'chat': {'id': id, 'type': 'private'},
+          },
+          'data': data,
+        },
+      });
+
+  /// How many taps she answered (answerCallbackQuery).
+  int answered = 0;
 
   void _push(Map<String, Object?> update) {
     _queue.add({'update_id': _next++, ...update});
@@ -645,7 +664,11 @@ void main() {
     // One line written on Telegram, and what she answered: words, buttons.
     Future<(String, String)> ask(String text, {int id = 321, String lang = 'en'}) async {
       final before = tg.sent.length;
-      tg.write(id, 'player', text, lang: lang);
+      if (text.startsWith('tap:')) {
+        tg.tap(id, text.substring(4), lang: lang);
+      } else {
+        tg.write(id, 'player', text, lang: lang);
+      }
       await until(() => tg.sent.length > before, 'an answer to "$text"');
       expect(tg.sent.last.$1, '$id');
       return (tg.sent.last.$2, tg.sentMarkup.last);
@@ -654,12 +677,13 @@ void main() {
     // /games: the list as keyboard buttons.
     var (said, markup) = await ask('/games');
     expect(said, contains('Pick a game'));
-    expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Guess the number');
+    expect(jsonDecode(markup)['inline_keyboard'][0][0], {'text': 'Guess the number', 'callback_data': '/play guess'});
 
-    // A tap on the button starts a round; the keyboard goes away.
-    (said, markup) = await ask('Guess the number');
+    // A tap on the button starts a round, and the tap is answered.
+    (said, markup) = await ask('tap:/play guess');
     expect(said, contains('5 guesses'));
-    expect(jsonDecode(markup), {'remove_keyboard': true});
+    expect(markup, isEmpty);
+    expect(tg.answered, 1);
 
     // What is no guess costs nothing.
     (said, _) = await ask('fifty');
@@ -672,7 +696,7 @@ void main() {
     var won = 0, lost = 0;
     for (var round = 0; round < 40 && (won == 0 || lost == 0); round += 1) {
       if (round > 0) {
-        (said, _) = await ask('Guess the number');
+        (said, _) = await ask('tap:/play guess');
         expect(said, contains('5 guesses'));
       }
       var lo = 1, hi = 100;
@@ -686,7 +710,7 @@ void main() {
         } else if (said.startsWith('Yes, it was $n!') || said.startsWith('Wow, $n at the first try')) {
           won += 1;
           expect(said, g == 1 ? contains('first try') : contains('in $g guesses'));
-          expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Guess the number');
+          expect(jsonDecode(markup)['inline_keyboard'][0][0], {'text': 'Guess the number', 'callback_data': '/play guess'});
           break;
         } else {
           expect(g, 5, reason: 'only the fifth wrong guess ends it: $said');
@@ -694,7 +718,7 @@ void main() {
           final secret = int.parse(m.group(1)!);
           expect(secret, isNot(n));
           expect(secret >= lo && secret <= hi, isTrue, reason: 'her answers were true');
-          expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Guess the number');
+          expect(jsonDecode(markup)['inline_keyboard'][0][0], {'text': 'Guess the number', 'callback_data': '/play guess'});
           lost += 1;
           break;
         }
@@ -713,11 +737,12 @@ void main() {
     await ask('Guess the number');
     (said, markup) = await ask('/stop');
     expect(said, matches(RegExp(r'The number was \d+\.')));
-    expect(jsonDecode(markup), {'remove_keyboard': true});
+    expect(markup, isEmpty);
 
     // Another command in a round ends it and runs as usual: a number
-    // after it is no guess any more.
-    await ask('Guess the number');
+    // after it is no guess any more. (Typing the name of a game starts it.)
+    (said, _) = await ask('Guess the number');
+    expect(said, contains('5 guesses'));
     final photos = tg.photos.length;
     tg.write(321, 'player', '/map');
     await until(() => tg.photos.length > photos, 'the map banner');
@@ -728,8 +753,8 @@ void main() {
 
     // In the language of whoever plays.
     (said, markup) = await ask('/games', id: 654, lang: 'de');
-    expect(jsonDecode(markup)['keyboard'][0][0]['text'], 'Errate die Zahl');
-    (said, _) = await ask('Errate die Zahl', id: 654, lang: 'de');
+    expect(jsonDecode(markup)['inline_keyboard'][0][0]['text'], 'Errate die Zahl');
+    (said, _) = await ask('tap:/play guess', id: 654, lang: 'de');
     expect(said, contains('5 Versuche'));
 
     // On XPRS: the same game in words.
@@ -751,6 +776,24 @@ void main() {
     expect(await say('/games'), contains('Send 1 for Guess the number'));
     expect(await say('1'), contains('5 guesses'));
     expect(await say('50'), matches(RegExp(r'^(Higher!|Lower!|Wow, 50)')));
+    expect(await say('/stop'), matches(RegExp(r'The number was \d+\.')));
+    // A round to its end, then "1" plays again.
+    expect(await say('/games'), contains('Send 1'));
+    expect(await say('1'), contains('Send /stop to quit.'));
+    var lo = 1, hi = 100, end = '';
+    for (var g = 1; g <= 5 && end.isEmpty; g += 1) {
+      final n = (lo + hi) ~/ 2;
+      final a = await say('$n');
+      if (a.startsWith('Higher!')) {
+        lo = n + 1;
+      } else if (a.startsWith('Lower!')) {
+        hi = n - 1;
+      } else {
+        end = a;
+      }
+    }
+    expect(end, endsWith('Send 1 to play again.'));
+    expect(await say('1'), contains('5 guesses'));
     expect(await say('/stop'), matches(RegExp(r'The number was \d+\.')));
     expect(await say('/help'), contains('/games'));
     expect(aired.where((p) => p.type == 'message').every((p) => !(p['m'] ?? '').contains("'")), isTrue);
