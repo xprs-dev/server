@@ -24,6 +24,7 @@ import 'package:xprs_core/src/platform/heartbeat_keep_alive.dart';
 import 'package:xprs_core/src/profile/profile_service.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart';
 import 'package:xprs_core/src/services/firmware/firmware_mirror.dart';
+import 'package:xprs_core/src/services/updates/app_release_mirror.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/mesh/mesh_service.dart';
 import 'package:xprs_core/src/services/mqtt/xprs_mqtt_listener_io.dart';
@@ -150,6 +151,12 @@ class Station {
     // does (core firmware_mirror.dart): a server is always on and on the
     // hubs, the holder a board on the internet finds first.
     startFirmwareMirror();
+    // The newest app releases, read from xprs.dev every hour and served by
+    // digest (core app_release_mirror.dart): the phones and desktops ask the
+    // archives who holds them and fetch from here, not from the web. Always
+    // on for a server, whatever its preferences. After the firmware mirror,
+    // which sets the files served past the history budget.
+    startAppReleaseMirror(always: true);
   }
 
   final List<XprsServedCollection> _collections = [];
