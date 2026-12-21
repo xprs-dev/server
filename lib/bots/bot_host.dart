@@ -284,8 +284,11 @@ class _BotEngine {
       }
       s.status = res.statusCode;
       s.body = out.takeBytes();
-    } catch (_) {
+    } catch (e) {
       s.failed = true;
+      // What failed, never the address: a bot's URL can carry its token.
+      LogService.instance.add('bots: $call web ${uri.host}${uri.path.split('/').last.isEmpty ? '' : ' ${uri.path.split('/').last}'} failed: ${e.runtimeType}'
+          '${e is TimeoutException ? ' after ${timeout.inSeconds}s' : e is SocketException ? ' (${e.osError?.message ?? e.message})' : ''}');
     } finally {
       client.close(force: true);
       s.done = true;
