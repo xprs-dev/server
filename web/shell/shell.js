@@ -962,6 +962,11 @@
       return uniq(shuffle(Object.keys(found)).concat([own]));
     }, function () { return [own]; });
   }
+  // [p], or a refusal once [ms] passed without it (p goes on in the background).
+  var HOME_WAIT_MS = 5000;
+  function within(p, ms) {
+    return Promise.race([p, sleep(ms).then(function () { throw new Error('no answer in ' + (ms / 1000) + ' s'); })]);
+  }
   var gwOrder = null;
   function onceHome(i) {
     if (!gwOrder) gwOrder = gateways.slice();
@@ -975,15 +980,20 @@
       linked = {};
       step('station');
       // Again after a drop: the same archiver first, the portal's session is there.
-      // The archiver in use first, alone (its session is there), then the
-      // visitor's list and every archiver remembered, then from scratch.
-      var known = uniq(shuffle(held()).concat(shuffle(Object.keys(memo().archivers || {}))));
-      var cands = CALL ? [CALL] : known;
-      cands.forEach(function (c) { tried[c] = 1; });
+      // The archiver in use first, alone (its session is there), for at most
+      // HOME_WAIT_MS: an archive that went away kept a return visit on
+      // "connecting" for minutes while its link timed out (2026-12-21). Then
+      // the visitor's list, the gateway's own station (reached already, so it
+      // answers at once) and every archiver remembered, then from scratch.
+      var mine = shuffle(held());
+      var known = uniq(mine.concat([own], shuffle(Object.keys(memo().archivers || {}))));
       step('link');
-      return race(cands, g).catch(function () {
+      var first = CALL ? within(race([CALL], g), HOME_WAIT_MS) : Promise.reject(new Error('no archive used before'));
+      if (CALL) tried[CALL] = 1;
+      return first.catch(function () {
         var rest = known.filter(function (c) { return !tried[c]; });
         rest.forEach(function (c) { tried[c] = 1; });
+        if (CALL) say(CALL + ' does not answer; trying another archive…');
         return race(rest, g);
       }).catch(function () {
         return discover(own, g).then(function (list) {
