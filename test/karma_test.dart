@@ -694,6 +694,27 @@ void main() {
         topic: 91, topicName: 'Bulletins and news');
     await until(() => carried.any((q) => q['m'] == 'first bulletin'), 'words in the old topic');
     expect(carried.lastWhere((q) => q['m'] == 'first bulletin')['d'], old);
+
+    // On Telegram, in her private chat: the topics from an account Telegram
+    // says is in the group, one a line; General is the group itself.
+    String said(int to) => tg.sent.lastWhere((x) => x.$1 == '$to').$2;
+    tg.members['$chat/600700800'] = 'member';
+    tg.write(600700800, 'bea', '/ztopics $chat\n120 Field day\n121 Repairs and parts\n1 General');
+    await until(() => tg.sent.any((x) => x.$1 == '600700800'), 'her answer');
+    expect(said(600700800), 'Done: 2 folders made.');
+    final repairs = XprsGroups.instance.statingGroup('telegram', 'TG6022650135H121');
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H120'), isNotNull);
+    expect(repairs, isNotNull);
+    await until(() => XprsGroups.instance.nickOf(repairs!) == 'Repairs_and_parts', 'named');
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H1'), isNull);
+    // Somebody not in the group: nothing is made.
+    tg.write(700800900, 'eve', '/ztopics $chat\n130 Free stuff');
+    await until(() => tg.sent.any((x) => x.$1 == '700800900'), 'her answer to a stranger');
+    expect(said(700800900), contains('not in that group'));
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H130'), isNull);
+    // A group she does not bridge.
+    tg.write(600700800, 'bea', '/ztopics -100999\n5 Other');
+    await until(() => said(600700800).contains('do not bridge'), 'not bridged');
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 
   test('Karma plays Guess the number, on Telegram and on XPRS', () async {
