@@ -8,6 +8,10 @@
  *   bot module <CALL> <file.wasm> install the built script (apps/sdk/bot.h)
  *   bot about <CALL> <text...>    what it says about itself
  *   bot on <CALL> | bot off <CALL>
+ *   bot allow <CALL> <owner|all|CALLS...>
+ *                                 who may send it commands (XPRS.md 11.4):
+ *                                 its owners only, anybody (the script then
+ *                                 decides), or the callsigns named
  *   bot kv <CALL> <key> <file>    put a value in its kv, read from a file
  *                                 (a token stays off the command line)
  *   bot identity <CALL> <idtype> [values...]
@@ -33,6 +37,7 @@ xprs-server bot create <name>
 xprs-server bot module <CALL> <file.wasm>
 xprs-server bot about <CALL> <text...>
 xprs-server bot on <CALL> | bot off <CALL>
+xprs-server bot allow <CALL> <owner|all|CALLS...>
 xprs-server bot kv <CALL> <key> <file>
 xprs-server bot identity <CALL> <idtype> [values...]
 xprs-server bot rekey <CALL> <nsec-file> [length]
@@ -86,6 +91,11 @@ Future<int> runBotCli(List<String> args) async {
       if (b == null) break;
       await bots.update(call, on: args.first == 'on', runner: kServerRunner);
       stdout.writeln('$call: ${args.first}');
+      return 0;
+    case 'allow':
+      if (b == null || args.length < 3) break;
+      await bots.update(call, allow: args.sublist(2).join(','));
+      stdout.writeln('$call: commands from ${bots.bot(call)!.allow}');
       return 0;
     case 'kv':
       if (b == null || args.length < 4) break;

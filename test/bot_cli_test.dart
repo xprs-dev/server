@@ -63,4 +63,31 @@ void main() {
     expect(jsonDecode(utf8.decode(na.files.readBytesSync('kv.json')!))['telegram_token'], 'T');
     expect(na.db.select('SELECT x1 FROM links').first['x1'], 'X1ABCD');
   });
+
+  test('allow says who may send a bot commands', () async {
+    final root = await Directory.systemTemp.createTemp('server-bot-cli-');
+    addTearDown(() => root.delete(recursive: true));
+    XprsBotArchive.root = () => wappPackageStorage(root.path);
+    final bots = XprsBots.instance
+      ..resetForTest()
+      ..air = ((w) async {})
+      ..keyOf = ((c) => null)
+      ..owners = (() => ['X1OWNR'])
+      ..holds = null
+      ..handTo = null
+      ..receiptHolders = null
+      ..bind = null
+      ..lx = null;
+    addTearDown(() {
+      bots.resetForTest();
+      XprsBotArchive.closeAll();
+    });
+    final b = (await bots.create(nick: 'Karma', runner: kServerRunner))!;
+    expect(bots.bot(b.callsign)!.allow, 'owner');
+    expect(await runBotCli(['allow', b.callsign, 'all']), 0);
+    expect(bots.bot(b.callsign)!.allow, 'all');
+    expect(await runBotCli(['allow', b.callsign.toLowerCase(), 'x1abcd', 'X1EFGH']), 0);
+    expect(bots.bot(b.callsign)!.allow, 'X1ABCD,X1EFGH');
+    expect(await runBotCli(['allow', b.callsign]), 2);
+  });
 }

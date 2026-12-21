@@ -54,6 +54,11 @@ class FakeTelegram {
   int _next = 1;
   Completer<void>? _arrived;
 
+  /// getChatMember: '<chat>/<user>' to the status Telegram gives ('left'
+  /// for anybody not listed); and how often it was asked.
+  final Map<String, String> members = {};
+  int memberAsks = 0;
+
   String get api => 'http://127.0.0.1:${server.port}';
 
   Future<void> start() async {
@@ -71,6 +76,10 @@ class FakeTelegram {
         result = List.of(_queue);
       } else if (path.endsWith('/setChatMenuButton') || path.endsWith('/setMyCommands')) {
         setUp[path.substring(path.lastIndexOf('/') + 1)] = req.uri.queryParameters;
+      } else if (path.endsWith('/getChatMember')) {
+        final q = req.uri.queryParameters;
+        memberAsks++;
+        result = {'status': members['${q['chat_id']}/${q['user_id']}'] ?? 'left'};
       } else if (path.endsWith('/answerCallbackQuery')) {
         answered++;
       } else if (path.endsWith('/sendMessage')) {
@@ -190,6 +199,20 @@ class FakeTelegram {
         'my_chat_member': {
           'chat': {'id': chat, 'type': type, 'title': title},
           'new_chat_member': {'status': status},
+        },
+      });
+
+  /// Topic [thread] named [name] opened in group chat [chat]: the service
+  /// message that opens it, its id the topic's.
+  void topicOpened(int chat, String title, int thread, String name) => _push({
+        'message': {
+          'message_id': thread,
+          'from': {'id': 7, 'is_bot': false, 'first_name': 'Admin'},
+          'chat': {'id': chat, 'type': 'supergroup', 'title': title, 'is_forum': true},
+          'date': 1797666600,
+          'message_thread_id': thread,
+          'is_topic_message': true,
+          'forum_topic_created': {'name': name, 'icon_color': 7322096},
         },
       });
 
@@ -611,6 +634,66 @@ void main() {
     await until(() => tg.sent.length > settled, 'her hello again');
     expect(tg.sent.last.$2, contains('<b>$x5</b>'));
     expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H'), x5);
+
+    // A topic opened on Telegram: its folder at once, before anybody
+    // writes in it.
+    tg.topicOpened(chat, 'Bridge test', 88, 'Logistics');
+    await until(
+        () => XprsGroups.instance.statingGroup('telegram', 'TG6022650135H88') != null,
+        'the folder of a new topic');
+    final logistics = XprsGroups.instance.statingGroup('telegram', 'TG6022650135H88')!;
+    await until(() => XprsGroups.instance.nickOf(logistics) == 'Logistics', 'named');
+
+    // The topics that were there before her: Telegram lists them to a
+    // person, never to a bot, so the app of somebody in the group says each
+    // one (cmd:ztopic). Anybody may command her now; she checks.
+    await bots.update(karma.callsign, allow: 'all');
+    var later = 0;
+    Future<XprsPacket> ztopic(String arg, String name, {bool signed = true}) async {
+      final p = XprsPacket.parse('t:command f:X1ANA0 d:${karma.callsign} '
+          'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch + 1000 * later++)} '
+          'cmd:ztopic arg:$arg m:$name')!;
+      final before = aired.length;
+      bots.offer(signed ? xprsSign(p, myKey) : p, bearer: 'lan');
+      await until(() => aired.skip(before).any((q) => q.type == 'result'), 'the answer to $arg');
+      return aired.skip(before).firstWhere((q) => q.type == 'result');
+    }
+
+    // Not linked with her: nobody can say which Telegram account it is.
+    final unlinked = await ztopic('TG6022650135H90', 'Repairs');
+    expect(unlinked['code'], '403', reason: unlinked['m']);
+    a.db.execute("INSERT INTO links(tg, tguser, x1, since) VALUES('512345678', 'ana', 'X1ANA0', '0')");
+    // A group she does not bridge, General (the group itself), nonsense.
+    expect((await ztopic('TG999H90', 'Repairs'))['code'], '404');
+    expect((await ztopic('TG6022650135H1', 'General'))['code'], '400');
+    expect((await ztopic('TG6022650135H9x', 'Repairs'))['code'], '400');
+    // Linked, but Telegram says the account is not in the group: no folder.
+    var asks = tg.memberAsks;
+    expect((await ztopic('TG6022650135H90', 'Repairs'))['code'], '200');
+    await until(() => tg.memberAsks > asks, 'Telegram asked');
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H90'), isNull);
+    // In the group: the folder, named as the topic.
+    tg.members['$chat/512345678'] = 'member';
+    expect((await ztopic('TG6022650135H91', 'Bulletins and news'))['code'], '200');
+    await until(
+        () => XprsGroups.instance.statingGroup('telegram', 'TG6022650135H91') != null,
+        'the folder of an old topic');
+    final old = XprsGroups.instance.statingGroup('telegram', 'TG6022650135H91')!;
+    await until(() => XprsGroups.instance.nickOf(old) == 'Bulletins_and_news',
+        'named (a space is _ in a group nick, 10.1)');
+    // Said again (another member, a restart): nothing new is made.
+    asks = tg.memberAsks;
+    final again = await ztopic('TG6022650135H91', 'Bulletins and news');
+    expect(again['code'], '200');
+    expect(again['m'], contains('already'));
+    expect(tg.memberAsks, asks);
+    expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H91'), old);
+    // Words written in that topic later go into the same folder.
+    tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'first bulletin',
+        topic: 91, topicName: 'Bulletins and news');
+    await until(() => carried.any((q) => q['m'] == 'first bulletin'), 'words in the old topic');
+    expect(carried.lastWhere((q) => q['m'] == 'first bulletin')['d'], old);
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 
   test('Karma plays Guess the number, on Telegram and on XPRS', () async {
