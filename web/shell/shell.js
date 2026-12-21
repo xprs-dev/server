@@ -1087,17 +1087,23 @@
     window.dispatchEvent(new Event('load'));
   }
 
-  // Where no archiver answers after the portal is already shown: a note,
-  // and the archiver reached again in the background (keepReaching). The
-  // note goes when it answers; Try again tries at once, without a reload.
+  // Where no archive answers after the portal is already shown: the archive
+  // is reached again in the background (keepReaching) and NOTHING is said
+  // for the first QUIET_MS. A note seconds in, over a page already working
+  // from what it kept, reads as broken when it is only slow; after five
+  // minutes of failing it is worth saying. It goes when the archive answers.
+  //
+  // It offers nothing to press: keepReaching is already trying, for as long
+  // as the page is open, so a "Try again" only said again what was being
+  // done anyway, and invited a reload that threw the kept page away.
+  var QUIET_MS = 300000;
   function trouble() {
     if (document.getElementById('xprs-trouble')) return;
     var d = document.createElement('div');
     d.id = 'xprs-trouble';
     d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:84px;z-index:99;background:#262220;color:#fff;' +
       'border:1px solid rgba(255,168,106,.4);border-radius:10px;padding:10px 14px;font:14px system-ui,sans-serif';
-    d.innerHTML = 'Cannot reach an archive right now \u00b7 <a href="" style="color:#ffa86a">Try again</a>';
-    d.querySelector('a').addEventListener('click', function (e) { e.preventDefault(); if (retryNow) retryNow(); });
+    d.textContent = 'Cannot reach an archive right now. Still trying\u2026';
     document.body.appendChild(d);
   }
   function troubleGone() {
@@ -1109,11 +1115,12 @@
   // to a minute while it is on screen (nothing is tried in a hidden tab).
   // A first reach that failed (a laptop waking up, the WiFi gone a moment)
   // used to leave every call failing until the page was reloaded.
-  var retryNow = null;
+  // [since] is when it first failed, so trouble() waits out QUIET_MS of
+  // failing rather than appearing on the first one.
   function keepReaching(first, done) {
-    var wait = 5000, timer = 0, busy = false, over = false;
+    var wait = 5000, timer = 0, busy = false, over = false, since = 0;
     function stop() {
-      over = true; retryNow = null; clearTimeout(timer);
+      over = true; clearTimeout(timer);
       window.removeEventListener('online', attempt);
       document.removeEventListener('visibilitychange', shown);
     }
@@ -1125,12 +1132,17 @@
     }
     function settle(p) {
       busy = true;
-      p.then(function () { busy = false; stop(); troubleGone(); done(); },
-             function () { busy = false; if (over) return; trouble(); later(); });
+      p.then(function () { busy = false; since = 0; stop(); troubleGone(); done(); },
+             function () {
+               busy = false;
+               if (over) return;
+               if (!since) since = Date.now();
+               if (Date.now() - since >= QUIET_MS) trouble();
+               later();
+             });
     }
     function attempt() { if (!over && !busy) { clearTimeout(timer); settle(reach()); } }
     function shown() { if (!document.hidden) attempt(); }
-    retryNow = function () { wait = 5000; attempt(); };
     window.addEventListener('online', attempt);
     document.addEventListener('visibilitychange', shown);
     settle(first);
