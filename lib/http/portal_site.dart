@@ -37,6 +37,10 @@ class PortalSite {
 
   /// The one name this answers, lower case, as the config gives it.
   final String host;
+
+  /// `www.` before it, where a visitor typed that out of habit: sent to the
+  /// name itself, so the app has ONE origin and one installed copy.
+  String get wwwHost => 'www.$host';
   final Uint8List _page;
   final Uint8List _pageGz;
   final Map<String, Uint8List> _libs;
@@ -57,10 +61,16 @@ class PortalSite {
 
   /// True when this answered the request. Wired as StationWebServer.extra.
   Future<bool> serve(HttpRequest req) async {
-    if ((req.headers.host ?? '').toLowerCase() != host) return false;
+    final asked = (req.headers.host ?? '').toLowerCase();
+    if (asked != host && asked != wwwHost) return false;
     if (req.method != 'GET' && req.method != 'HEAD') return false;
     final path = req.uri.path;
     if (_stations(path)) return false;
+    if (asked == wwwHost) {
+      await req.response.redirect(Uri.parse('https://$host${req.uri}'),
+          status: HttpStatus.movedPermanently);
+      return true;
+    }
 
     // The portal page and the version list are made from what the binary
     // already carries, so neither is a second copy of anything.

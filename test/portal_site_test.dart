@@ -103,6 +103,18 @@ void main() {
       expect((await get('/lib/leaflet.min.css')).$1, 200);
       expect((await get('/api/nothing')).$1, isNot(200));
 
+      // www. before it is habit, not a second site: one origin, one app.
+      {
+        final q = await http.get('127.0.0.1', srv.port, '/X3N5K5');
+        q.headers.set(HttpHeaders.hostHeader, 'www.xprs.chat');
+        q.followRedirects = false;
+        final r = await q.close();
+        await r.drain<void>();
+        expect(r.statusCode, 301);
+        expect(r.headers.value(HttpHeaders.locationHeader),
+            'https://xprs.chat/X3N5K5');
+      }
+
       // Every other name of the same server is untouched.
       final (code, body, _) = await get('/', host: 'x3n5k5.xprs.dev');
       expect(code, 200);
