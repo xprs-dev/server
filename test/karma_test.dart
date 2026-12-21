@@ -54,10 +54,18 @@ class FakeTelegram {
   int _next = 1;
   Completer<void>? _arrived;
 
-  /// getChatMember: '<chat>/<user>' to the status Telegram gives ('left'
+  /// getChatMember: `<chat>/<user>` to the status Telegram gives ('left'
   /// for anybody not listed); and how often it was asked.
   final Map<String, String> members = {};
   int memberAsks = 0;
+
+  /// What Telegram holds of a group: `<chat>/<message>` to the message as
+  /// a forward hands it back (forward_origin, text or caption, media).
+  final Map<String, Map<String, Object?>> history = {};
+  final List<String> forwards = [], deleted = [];
+
+  /// sendMessage answers 502 this many times before taking messages again.
+  int refuseSends = 0;
 
   String get api => 'http://127.0.0.1:${server.port}';
 
@@ -80,6 +88,20 @@ class FakeTelegram {
         final q = req.uri.queryParameters;
         memberAsks++;
         result = {'status': members['${q['chat_id']}/${q['user_id']}'] ?? 'left'};
+      } else if (path.endsWith('/forwardMessage')) {
+        final q = req.uri.queryParameters;
+        final m = history['${q['from_chat_id']}/${q['message_id']}'];
+        forwards.add('${q['chat_id']}<${q['from_chat_id']}/${q['message_id']}');
+        if (m == null) {
+          req.response.statusCode = 400;
+        } else {
+          result = {...m, 'message_id': 70000 + forwards.length, 'chat': {'id': int.parse(q['chat_id']!), 'type': 'channel'}};
+        }
+      } else if (path.endsWith('/deleteMessage')) {
+        deleted.add('${req.uri.queryParameters['chat_id']}/${req.uri.queryParameters['message_id']}');
+      } else if (path.endsWith('/sendMessage') && refuseSends > 0) {
+        refuseSends--;
+        req.response.statusCode = 502;
       } else if (path.endsWith('/answerCallbackQuery')) {
         answered++;
       } else if (path.endsWith('/sendMessage')) {
@@ -194,10 +216,11 @@ class FakeTelegram {
 
   /// The bot was made a member (or admin) of group chat [chat].
   void addedTo(int chat, String title,
-          {String type = 'supergroup', String status = 'administrator'}) =>
+          {String type = 'supergroup', String status = 'administrator', int by = 7}) =>
       _push({
         'my_chat_member': {
           'chat': {'id': chat, 'type': type, 'title': title},
+          'from': {'id': by, 'is_bot': false, 'first_name': 'Owner'},
           'new_chat_member': {'status': status},
         },
       });
@@ -715,6 +738,98 @@ void main() {
     // A group she does not bridge.
     tg.write(600700800, 'bea', '/ztopics -100999\n5 Other');
     await until(() => said(600700800).contains('do not bridge'), 'not bridged');
+
+    // Messages XPRS does not have (said before she came): a member names
+    // their numbers (cmd:zsync), she fetches each from Telegram through her
+    // vault, a channel her owner made her admin of, and carries what
+    // Telegram hands back, never what the asker says.
+    Future<XprsPacket> zsync(String arg, String numbers) async {
+      final p = XprsPacket.parse('t:command f:X1ANA0 d:${karma.callsign} '
+          'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch + 1000 * later++)} '
+          'cmd:zsync arg:$arg m:$numbers')!;
+      final before = aired.length;
+      bots.offer(xprsSign(p, myKey), bearer: 'lan');
+      await until(() => aired.skip(before).any((q) => q.type == 'result'), 'the answer to zsync');
+      return aired.skip(before).firstWhere((q) => q.type == 'result');
+    }
+    final noVault = await zsync('TG6022650135H', '40');
+    expect(noVault['code'], '503', reason: noVault['m']);
+    // A channel made by somebody who is not her owner is never her vault.
+    const vault = -1009988776655;
+    tg.addedTo(-1001122334455, 'Not hers', type: 'channel', by: 700800900);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect((await zsync('TG6022650135H', '40'))['code'], '503');
+    // Her owner's (the Telegram account linked with her owner's callsign).
+    a.db.execute("INSERT INTO links(tg, tguser, x1, since) VALUES('424242', 'boss', 'X1OWNR', '0')");
+    tg.addedTo(vault, 'Karma vault', type: 'channel', by: 424242);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    tg.history['$chat/40'] = {
+      'forward_origin': {
+        'type': 'user',
+        'sender_user': {'id': 512345678, 'is_bot': false, 'first_name': 'Ana', 'last_name': 'Silva'},
+        'date': 1797600000,
+      },
+      'text': 'said before she came',
+    };
+    tg.history['$chat/41'] = {
+      'forward_origin': {
+        'type': 'user',
+        'sender_user': {'id': 600700800, 'is_bot': false, 'first_name': 'Bea'},
+        'date': 1797600060,
+      },
+      'photo': [{'file_id': 'p1', 'width': 90, 'height': 90}],
+      'caption': 'the field',
+    };
+    tg.history['$chat/42'] = {
+      'forward_origin': {'type': 'hidden_user', 'sender_user_name': 'Someone', 'date': 1797600070},
+      'text': 'hidden',
+    };
+    final ok = await zsync('TG6022650135H', '40 42 43');
+    expect(ok['code'], '200', reason: ok['m']);
+    await until(() => carried.any((q) => q['m'] == 'said before she came'), 'a fetched message');
+    final before40 = carried.lastWhere((q) => q['m'] == 'said before she came');
+    expect(before40['f'], 'TG512345678');
+    expect(before40['zmid'], '6022650135-40');
+    expect(before40['d'], x5);
+    expect(before40['ts'], xprsNowTs(1797600000 * 1000));
+    await until(() => tg.forwards.length >= 3, 'all three asked');
+    expect(tg.forwards.every((f) => f.startsWith('$vault<')), isTrue);
+    expect(tg.deleted, contains('$vault/70001'));
+    expect(carried.any((q) => q['m'] == 'hidden'), isFalse);
+    // In a topic: into its folder, a photo said in words beside its caption.
+    expect((await zsync('TG6022650135H91', '41'))['code'], '200');
+    await until(() => carried.any((q) => q['zmid'] == '6022650135-41'), 'a fetched photo');
+    final photo = carried.lastWhere((q) => q['zmid'] == '6022650135-41');
+    expect(photo['m'], 'the field [photo]');
+    expect(photo['d'], old);
+    // The same on Telegram, in her private chat: Telegram names the asker.
+    tg.history['$chat/44'] = {
+      'forward_origin': {
+        'type': 'user',
+        'sender_user': {'id': 600700800, 'is_bot': false, 'first_name': 'Bea'},
+        'date': 1797600200,
+      },
+      'text': 'asked for on Telegram',
+    };
+    tg.write(600700800, 'bea', '/zsync $chat 120\n44');
+    await until(() => said(600700800).startsWith('Fetching'), 'her answer to /zsync');
+    expect(said(600700800), 'Fetching 1 message from Telegram.');
+    await until(() => carried.any((q) => q['m'] == 'asked for on Telegram'), 'fetched for Bea');
+    expect(carried.lastWhere((q) => q['m'] == 'asked for on Telegram')['d'],
+        XprsGroups.instance.statingGroup('telegram', 'TG6022650135H120'));
+
+    // A post Telegram did not take is said again the next minute.
+    tg.refuseSends = 1;
+    final sentAt = tg.sent.length;
+    WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
+      'id': 'feed01', 'type': 'message', 'call': 'X1ANA0', 'to': '#$x5',
+      'content': 'once more please', 'title': '#$x5',
+    }));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(tg.sent.skip(sentAt).any((x) => x.$2.contains('once more please')), isFalse);
+    ServerBots.instance.debugMinute();
+    await until(() => tg.sent.skip(sentAt).any((x) => x.$2.contains('once more please')),
+        'said again');
   }, skip: ready ? false : 'needs WASM_RUN_DART_DYNAMIC_LIBRARY and ../apps/bots/karma/karma.wasm');
 
   test('Karma plays Guess the number, on Telegram and on XPRS', () async {
@@ -866,7 +981,7 @@ void main() {
     String lastSaid() => aired.lastWhere((p) => p.type == 'message')['m'] ?? '';
     Future<String> say(String text) async {
       final before = aired.where((p) => p.type == 'message').length;
-      await bots.offer(
+      bots.offer(
           xprsSign(
               XprsPacket.parse('t:message f:X1OWNR d:${karma.callsign} '
                   'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch + 1000 * ts)} m:$text')!,

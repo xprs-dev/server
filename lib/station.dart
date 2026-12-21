@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'bots/bot_host.dart';
 import 'package:xprs_core/src/platform/core_host.dart';
 import 'package:xprs_core/src/platform/heartbeat_keep_alive.dart';
+import 'package:xprs_core/src/profile/device_identity.dart';
 import 'package:xprs_core/src/profile/profile_service.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart';
 import 'package:xprs_core/src/services/firmware/firmware_mirror.dart';
@@ -32,6 +33,7 @@ import 'package:xprs_core/src/services/preferences_service.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
+import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_lan.dart';
 import 'package:xprs_core/src/services/xprs/xprs_identity_adopt.dart';
 import 'package:xprs_core/src/services/xprs/xprs_shared_folder.dart';
@@ -122,6 +124,10 @@ class Station {
     await MeshService.instance.start(canAdvertise: false);
     // The bots this station runs (XPRS.md 3.3): the core holds their keys
     // and gate; their scripts run here (lib/bots/bot_host.dart).
+    // A server has no person profile: a bot it runs belongs to the
+    // station's owners (XPRS.md 11.9 owner:), who command it and whom
+    // bot.h names as owner(). The profiles alone left Karma ownerless.
+    XprsBots.instance.owners = DeviceIdentity.instance.owners;
     unawaited(ServerBots.instance.start().catchError(
         (Object e) => LogService.instance.add('bots: not started: $e')));
     // The archiver its administrator runs: the same wiring as a phone's

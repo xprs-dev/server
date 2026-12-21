@@ -133,6 +133,9 @@ class ServerBots {
     LogService.instance.add('bots: $call stopped');
   }
 
+  /// Tests: one minute passes for every running bot (every_minute).
+  void debugMinute() => _tickAll();
+
   void _tickAll() {
     for (final e in _running.values.toList()) {
       e.run('module_tick');
