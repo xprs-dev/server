@@ -682,5 +682,9 @@ void main() {
     expect(() => ServerConfig.resolve(file: {'email_port': 0}),
         throwsA(isA<ConfigException>()));
     expect(defaultConfigYaml(), contains('# email_domains:'));
+    expect(d.emailSend, 'off');
+    expect(ServerConfig.resolve(file: {'email_send': 'MOCK'}).emailSend, 'mock');
+    expect(() => ServerConfig.resolve(file: {'email_send': 'on'}),
+        throwsA(isA<ConfigException>()));
   });
 }

@@ -131,6 +131,7 @@ ArgParser buildParser() => ArgParser()
         '(<callsign>@<domain>), repeatable',
   )
   ..addOption('email-port', help: 'SMTP port of the e-mail gateway (default 25)')
+  ..addOption('email-send', help: 'Mail to other domains: off or mock (default off)')
   ..addOption(
     'portal-host',
     help: 'serve the portal app (xprs.dev/in) at the root of this name of '
@@ -282,6 +283,7 @@ Invocation parseInvocation(List<String> argv) {
   if (r.wasParsed('portal-host')) o['portal_host'] = r['portal-host'];
   if (r.wasParsed('email-domain')) o['email_domains'] = r['email-domain'];
   if (r.wasParsed('email-port')) port('email-port', 'email_port');
+  if (r.wasParsed('email-send')) o['email_send'] = r['email-send'];
   if (r.wasParsed('meshtastic-mqtt')) {
     o['meshtastic_mqtt'] = r['meshtastic-mqtt'];
   }

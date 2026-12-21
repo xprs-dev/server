@@ -48,6 +48,7 @@ class ServerConfig {
     this.portalHost,
     this.emailDomains = const [],
     this.emailPort = 25,
+    this.emailSend = 'off',
     required this.sources,
   });
 
@@ -128,6 +129,12 @@ class ServerConfig {
   /// service's CAP_NET_BIND_SERVICE, which the system service has).
   final int emailPort;
 
+  /// Writing mail out to other domains: `off`, or `mock`, which records
+  /// what it would send (the test API, `/api/email/sent` on this machine)
+  /// and delivers nothing. Mail between people of [emailDomains] stays
+  /// inside XPRS either way.
+  final String emailSend;
+
   /// Directories shared read-only as XPRS folders (XPRS.md 7.7.3): every
   /// file in them is held, readable in ranges over HTTP and Reticulum, and
   /// listed in a signed folder (`/srv/maps`). Empty: none.
@@ -188,6 +195,7 @@ class ServerConfig {
     'portal_host',
     'email_domains',
     'email_port',
+    'email_send',
   ];
 
   /// A new station's name: none. Its owner gives one (setup asks, or
@@ -230,6 +238,7 @@ class ServerConfig {
     'portal_host': null,
     'email_domains': <String>[],
     'email_port': 25,
+    'email_send': 'off',
   };
 
   /// Layers [file] then [cli] over the defaults. Both maps use the snake_case
@@ -290,6 +299,7 @@ class ServerConfig {
       emailDomains:
           List<String>.unmodifiable(values['email_domains'] as List<String>),
       emailPort: values['email_port'] as int,
+      emailSend: values['email_send'] as String,
       sources: Map.unmodifiable(src),
     );
   }
@@ -328,6 +338,7 @@ class ServerConfig {
       'portal_host': portalHost ?? '(none)',
       'email_domains': emailDomains.isEmpty ? '(off)' : emailDomains,
       'email_port': emailPort,
+      'email_send': emailSend,
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
     return [
@@ -386,6 +397,10 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
       case 'acme_staging':
         if (v is! bool) throw bad('true or false');
         out[k] = v;
+      case 'email_send':
+        final m = '$v'.trim().toLowerCase();
+        if (m != 'off' && m != 'mock') throw bad('off or mock');
+        out[k] = m;
       case 'hubs':
         final list = v is List ? v : [v];
         final hubs = <String>[];
@@ -779,6 +794,10 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 #   - xprs.chat
 # The SMTP port (25 is what other mail servers connect to).
 # email_port: 25
+# Mail written to other domains: off, or mock (recorded for tests at
+# /api/email/sent on this machine, never delivered). Mail between people
+# of these domains stays inside XPRS either way.
+# email_send: off
 
 # The server's own data directory (identity, archive, settings). The core
 # keeps its tree under HOME, so the server sets HOME to this.

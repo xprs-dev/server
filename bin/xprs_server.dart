@@ -463,10 +463,12 @@ Future<void> _run(
       tlsDir: config.publicName ? '$home/.local/share/xprs/tls' : null,
       port: config.emailPort,
       hostname: 'mail.${config.emailDomains.first}',
+      send: config.emailSend,
     );
     try {
       await g.start();
       email = g;
+      StationWebServer.emailApi = g.serveHttp;
     } catch (e) {
       LogService.instance
           .add('email: cannot listen on port ${config.emailPort}: $e');
