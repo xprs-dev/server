@@ -43,6 +43,7 @@ import 'package:xprs_server/cli/cli.dart';
 import 'package:xprs_server/cli/collection_cli.dart';
 import 'package:xprs_server/config/server_config.dart';
 import 'package:xprs_server/host/file_key_value_store.dart';
+import 'package:xprs_server/http/portal_site.dart';
 import 'package:xprs_server/host/paths.dart';
 import 'package:xprs_server/maps/maps_status.dart';
 import 'package:xprs_server/maps/maps_systemd.dart';
@@ -352,7 +353,18 @@ Future<void> _run(
   // (portal/docs/plan-browser-reticulum.md).
   await StationHost.instance.serve(true, claim: false);
   final gateway = RnsGateway(api: api, station: () => station.callsign);
-  final web = StationWebServer(api: api, page: pageBytes, libs: libs)
+  // One of this server's names may serve the portal app instead of this
+  // station's page (portal_host: xprs.chat, lib/http/portal_site.dart). The
+  // same site answers on the plain server and on the HTTPS one below.
+  final portalHost = config.portalHost;
+  final site = portalHost == null
+      ? null
+      : PortalSite(host: portalHost, page: pageBytes, libs: libs);
+  if (site != null) {
+    LogService.instance.add('portal: the app from xprs.dev/in at https://$portalHost/');
+  }
+  final web = StationWebServer(
+      api: api, page: pageBytes, libs: libs, extra: site?.serve)
     ..gateway = gateway;
   var address = config.httpAddress;
   if (address == '::') {
@@ -418,7 +430,8 @@ Future<void> _run(
       api: api,
       web: web,
       newServer: () =>
-          StationWebServer(api: api, page: pageBytes, libs: libs)
+          StationWebServer(
+              api: api, page: pageBytes, libs: libs, extra: site?.serve)
             ..gateway = gateway,
       dir: '$home/.local/share/xprs/tls',
       callsign: () => station.callsign,

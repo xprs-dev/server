@@ -638,4 +638,30 @@ void main() {
     }
     expect(defaultConfigYaml(), contains('# also_names:'));
   });
+
+  test('portal_host: one host name, lower case; none by default', () {
+    expect(ServerConfig.resolve().portalHost, isNull);
+    expect(
+      ServerConfig.resolve(file: {'portal_host': ' XPRS.Chat '}).portalHost,
+      'xprs.chat',
+    );
+    expect(
+      ServerConfig.resolve(cli: {'portal_host': 'xprs.chat'}).portalHost,
+      'xprs.chat',
+    );
+    for (final badName in [
+      'https://xprs.chat/',
+      'xprs',
+      'a b.chat',
+      '1.2.3.4',
+      '',
+    ]) {
+      expect(
+        () => ServerConfig.resolve(file: {'portal_host': badName}),
+        throwsA(isA<ConfigException>()),
+        reason: badName,
+      );
+    }
+    expect(defaultConfigYaml(), contains('# portal_host:'));
+  });
 }

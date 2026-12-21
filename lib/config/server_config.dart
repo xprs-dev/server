@@ -45,6 +45,7 @@ class ServerConfig {
     this.keepCollections = const [],
     this.meshtasticMqtt = const [],
     this.alsoNames = const [],
+    this.portalHost,
     required this.sources,
   });
 
@@ -107,6 +108,14 @@ class ServerConfig {
   /// Empty: it asks none.
   final String namesKeeper;
 
+  /// One of this server's names that serves the portal app instead of this
+  /// station's own page (`xprs.chat`): the app from xprs.dev/in, at the root
+  /// of that name, so a link to any station is as short as the name
+  /// (`xprs.chat/X3N5K5`). Null: every name gets the station's page. The
+  /// name must also be in [alsoNames] (or be the station's own), so it has a
+  /// certificate. See lib/http/portal_site.dart.
+  final String? portalHost;
+
   /// Directories shared read-only as XPRS folders (XPRS.md 7.7.3): every
   /// file in them is held, readable in ranges over HTTP and Reticulum, and
   /// listed in a signed folder (`/srv/maps`). Empty: none.
@@ -164,6 +173,7 @@ class ServerConfig {
     'keep_collections',
     'meshtastic_mqtt',
     'also_names',
+    'portal_host',
   ];
 
   /// A new station's name: none. Its owner gives one (setup asks, or
@@ -203,6 +213,7 @@ class ServerConfig {
     'keep_collections': <({String id, String holder, String path})>[],
     'meshtastic_mqtt': <String>[],
     'also_names': <String>[],
+    'portal_host': null,
   };
 
   /// Layers [file] then [cli] over the defaults. Both maps use the snake_case
@@ -259,6 +270,7 @@ class ServerConfig {
         values['meshtastic_mqtt'] as List<String>,
       ),
       alsoNames: List<String>.unmodifiable(values['also_names'] as List<String>),
+      portalHost: values['portal_host'] as String?,
       sources: Map.unmodifiable(src),
     );
   }
@@ -294,6 +306,7 @@ class ServerConfig {
           : [for (final k in keepCollections) '${k.id} ${k.holder} ${k.path}'],
       'meshtastic_mqtt': meshtasticMqtt.isEmpty ? '(off)' : meshtasticMqtt,
       'also_names': alsoNames.isEmpty ? '(none)' : alsoNames,
+      'portal_host': portalHost ?? '(none)',
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
     return [
@@ -384,6 +397,14 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
           if (!names.contains(l)) names.add(l);
         }
         out[k] = names;
+      case 'portal_host':
+        final l = v is String ? v.trim().toLowerCase() : '';
+        if (!RegExp(r'^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+'
+                r'[a-z]{2,63}$')
+            .hasMatch(l)) {
+          throw bad('one host name, such as xprs.chat');
+        }
+        out[k] = l;
       case 'meshtastic_mqtt':
         final list = v is List ? v : [v];
         final regions = <String>[];
@@ -707,6 +728,13 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # own name, which stays its published address. The DNS records are yours.
 # also_names:
 #   - hub1.xprs.dev
+
+# One of this server's names that serves the portal app (xprs.dev/in) instead
+# of this station's own page, at the root of that name: a link to any station
+# is then as short as the name, xprs.chat/X3N5K5, and the app installs under
+# it. Put the name in also_names too (or make it the station's own), so it
+# gets a certificate. Every other name is unchanged.
+# portal_host: xprs.chat
 
 # The server's own data directory (identity, archive, settings). The core
 # keeps its tree under HOME, so the server sets HOME to this.

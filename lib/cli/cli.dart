@@ -125,6 +125,11 @@ ArgParser buildParser() => ArgParser()
     help: 'another name that points at this server (hub1.xprs.dev), put on '
         'its certificate after its own name, repeatable',
   )
+  ..addOption(
+    'portal-host',
+    help: 'serve the portal app (xprs.dev/in) at the root of this name of '
+        'this server, instead of the station\'s own page (xprs.chat)',
+  )
   ..addMultiOption(
     'share-dir',
     help: 'share this directory read-only as an XPRS folder, repeatable',
@@ -268,6 +273,7 @@ Invocation parseInvocation(List<String> argv) {
   if (r.wasParsed('hub')) o['hubs'] = r['hub'];
   if (r.wasParsed('share-dir')) o['share_dirs'] = r['share-dir'];
   if (r.wasParsed('also-name')) o['also_names'] = r['also-name'];
+  if (r.wasParsed('portal-host')) o['portal_host'] = r['portal-host'];
   if (r.wasParsed('meshtastic-mqtt')) {
     o['meshtastic_mqtt'] = r['meshtastic-mqtt'];
   }

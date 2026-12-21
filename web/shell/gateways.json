@@ -1,0 +1,5 @@
+{
+  "gateways": [
+    "wss://names.xprs.dev/rns"
+  ]
+}

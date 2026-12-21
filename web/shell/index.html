@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>XPRS</title>
+<link rel="icon" href="/favicon.svg">
+<!-- Where the app's own files are. /in/ on xprs.dev; a station that serves
+     this app at the root of a name of its own (xprs.chat) rewrites this ONE
+     line to '/' (server tool/sync_shell.sh), and nothing else in the app is
+     written for one base or the other. -->
+<script>window.XPRS_IN_BASE='/';</script>
+<!-- The app installs from here (manifest.webmanifest, sw.js): these are read
+     when it is added to a home screen, and they live under the base, so they
+     are written here rather than spelled out. in/shell.js puts them on the
+     portal's head too, once the portal took this page's place. -->
+<script>
+(function(){var b=window.XPRS_IN_BASE;
+document.write('<link rel="manifest" href="'+b+'manifest.webmanifest">'+
+  '<link rel="apple-touch-icon" href="'+b+'icons/icon-180.png">'+
+  '<link rel="stylesheet" href="'+b+'logo-font.css">');})();
+</script>
+<meta name="theme-color" content="#0a0a0b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="XPRS">
+<style>
+/* The page shown while a station is looked for. It wears the portal's look
+   (portal/page/chat_page.html: the palette on :root, .header, .card, .act),
+   so the portal that replaces it changes the content, not the design. */
+:root{--accent:#ffa86a;--bg:#0a0a0b;--text:#f2f0ee;--border:rgba(255,168,106,.2);--muted:#8f8a86;
+      --panel:#141312;--line:#232120;--dim:#6b6560;--on-accent:#140c06;--accent-soft:rgba(255,168,106,.14);
+      --hover:rgba(255,168,106,.08);--bad:#ff6b6b;--radius:14px;
+      --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:var(--bg);color:var(--text);
+     font-size:14px;display:flex;flex-direction:column}
+.header{border-bottom:1px solid var(--border);height:40px;padding:0 12px;margin-top:calc(5px + var(--sat));
+        display:flex;align-items:center;gap:12px;flex:none}
+.header .logo{font-family:'Wartext',sans-serif;font-size:38px;color:var(--accent);letter-spacing:5px;
+        margin-top:-12px;transform:scaleY(.72);transform-origin:center;text-decoration:none}
+.header .stcall{color:var(--muted);font-size:13px;letter-spacing:1px;margin-left:-6px;white-space:nowrap}
+main{flex:1;display:flex;align-items:center;justify-content:center;padding:16px 12px calc(16px + var(--sab))}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);
+      padding:22px 20px 18px;width:100%;max-width:380px;text-align:center}
+#in-call{font-size:24px;font-weight:bold;letter-spacing:2px;color:var(--accent);overflow-wrap:anywhere}
+#in-kind{font-size:12px;color:var(--dim);margin-top:2px;min-height:15px}
+/* Where the way to the station is: one segment per leg, lit as it is done. */
+#in-steps{display:flex;gap:4px;margin:18px 0 6px}
+#in-steps i{flex:1;height:3px;border-radius:2px;background:var(--line);transition:background .3s}
+#in-steps i.done{background:var(--accent)}
+#in-steps i.on{background:var(--accent);animation:look 1.4s ease-in-out infinite}
+#in-steps.bad i.on{background:var(--bad);animation:none}
+#in-legs{display:flex;gap:4px;font-size:10px;color:var(--dim);letter-spacing:.3px}
+#in-legs span{flex:1}
+#in-status{color:var(--muted);font-size:13px;margin-top:16px;min-height:19px;animation:look 1.4s ease-in-out infinite}
+#in-status.bad{color:var(--bad);animation:none}
+#in-status.still{animation:none}
+@keyframes look{50%{opacity:.35}}
+#in-acts{display:none;gap:8px;justify-content:center;margin-top:16px}
+#in-acts.show{display:flex}
+.act{background:transparent;border:1px solid var(--accent);color:var(--accent);padding:8px 14px;border-radius:8px;
+     cursor:pointer;font:inherit;font-size:13px;min-height:36px;white-space:nowrap;line-height:1;
+     text-decoration:none;display:inline-flex;align-items:center}
+.act:hover{background:var(--accent-soft)}
+.act.primary{background:var(--accent);color:var(--on-accent);font-weight:bold}
+.act.quiet{border-color:var(--border);color:var(--muted)}
+.act.quiet:hover{color:var(--text);background:var(--hover)}
+details{margin-top:14px;text-align:left;font-size:11px;color:var(--dim)}
+details:not(.some){display:none}
+summary{cursor:pointer;text-align:center;list-style:none}
+summary::-webkit-details-marker{display:none}
+#in-log{margin-top:8px;border-top:1px solid var(--line);padding-top:8px;max-height:30vh;overflow:auto}
+#in-log div{margin:2px 0;overflow-wrap:anywhere}
+#in-log div.bad{color:var(--bad)}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="header"><a class="logo" id="in-home" href="/in/" title="Stations">XPRS</a><span class="stcall" id="in-head"></span></div>
+<main>
+<div class="card">
+  <div id="in-call"></div>
+  <div id="in-kind"></div>
+  <div id="in-steps"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="in-legs"><span>Gateway</span><span>Station</span><span>Link</span><span>Proof</span><span>Portal</span></div>
+  <div id="in-status"></div>
+  <div id="in-acts"><button class="act primary" onclick="location.reload()">Try again</button><a class="act quiet" id="in-home2" href="/in/">Stations</a></div>
+  <details id="in-more"><summary>Details</summary><div id="in-log"></div></details>
+  <noscript>This page needs JavaScript.</noscript>
+</div>
+</main>
+<script>
+/* xprs.dev/<callsign> opens that station's portal over Reticulum
+ * (/in/shell.js), xprs.dev/<group name or X5 callsign> a group's, and
+ * xprs.dev/in/ the visitor's own, on one of their archivers (in/index.html
+ * is this file, copied by tool/sync_in.sh). The longer xprs.dev/in/<name>
+ * and xprs.dev/in/g/<name> open the same, as every link shared before the
+ * short form. Any other unknown address is a plain "not here".
+ *
+ * Where the whole name is the portal (xprs.chat, the app served by a station
+ * at '/'), the short form IS the only form: xprs.chat/<name>, xprs.chat/g/
+ * <name>, and xprs.chat/ for the visitor's own. Nothing there is reserved,
+ * because the site has no other pages to collide with. */
+(function(){
+  var BASE=window.XPRS_IN_BASE||'/in/',ROOT=BASE==='/';
+  var B=BASE.replace(/\/$/,'');
+  /* The way back to the app's own root, wherever it is. */
+  ['in-home','in-home2'].forEach(function(id){var a=document.getElementById(id);if(a)a.href=BASE;});
+  var home=new RegExp('^'+B+'/?(index\\.html)?$','i').test(location.pathname);
+  /* The names a page of xprs.dev has, or may have, at the top: never a
+     group's short link. Real pages are served before this one, so the list
+     keeps the rest free for later; a callsign (X and a digit) is never one
+     of them, and a group named like one is linked as /in/<name>. The same
+     list as the core's kXprsShortLinkReserved, the chat wapp's
+     group_link() and the portal's groupLink(). */
+  var RESERVED=['in','g','docs','tool','updates','wapps','spec','firmware','app','apps',
+    'downloads','server','api','rns','lib','map','help','about','blog','admin','circle',
+    'index','well-known'];
+  /* Under /in/ the page answers for the site's root too (the short form) and
+     for /in/ and /in/g/; at '/' there is only the root and /g/. */
+  var m=new RegExp(ROOT?'^/(g/)?([a-z0-9][a-z0-9_-]{0,15})/?$'
+                       :'^/(in/(?:g/)?)?([a-z0-9][a-z0-9_-]{0,15})/?$','i')
+    .exec(location.pathname);
+  if(m&&!ROOT&&!m[1]&&RESERVED.indexOf(m[2].toLowerCase())>=0)m=null;
+  if(m)m=[m[0],m[2]];
+  /* in/shell.js takes the name from here: one reading of the address. */
+  window.XPRS_IN_NAME=m?m[1]:'';
+  var st=document.getElementById('in-status');
+  if(home){
+    document.getElementById('in-kind').textContent='Archive';
+    st.textContent='Looking for an archive\u2026';
+    var h=document.createElement('script');h.src=BASE+'shell.js';document.body.appendChild(h);
+    return;
+  }
+  if(!m){
+    document.getElementById('in-call').textContent='404';
+    document.getElementById('in-steps').style.display=document.getElementById('in-legs').style.display='none';
+    st.className='still';st.innerHTML=ROOT?'Nothing here. <a href="/">Stations</a>'
+      :'Nothing here. <a href="/">xprs.dev</a>';
+    return;
+  }
+  var name=m[1].toUpperCase();
+  /* A station is X1 to X4 and a callsign's length (XPRS.md 3); an X5 is a
+     closed group, and any other name an open one (never named like a
+     callsign, XPRS.md 7.3). The same rule as /in/shell.js. */
+  var grp=!/^X[1-4][A-Z0-9]{2,5}(-[0-9]{1,2})?$/.test(name);
+  document.getElementById('in-call').textContent=name;
+  document.getElementById('in-head').textContent=name;
+  document.getElementById('in-kind').textContent=/^X6/.test(name)?'Torrent':grp?'Group':'Station';
+  st.textContent='Looking for '+name+'…';
+  var s=document.createElement('script');s.src=BASE+'shell.js';document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>
