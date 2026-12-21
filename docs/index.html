@@ -291,7 +291,11 @@ come and go. A forwarding rule points at one address, so the station must keep
 it. In the router's list of devices (<em>Home Network</em>, <em>LAN</em>,
 <em>DHCP</em>), find the station and tick <strong>always assign the same
 IPv4 address</strong> (also called <em>DHCP reservation</em> or <em>static
-lease</em>). The station's IPv6 address already stays the same on its own.</p>
+lease</em>). For IPv6 the station uses its stable address (not the
+temporary ones Linux makes for outgoing connections); the station's log
+names it in the line <code>public name: public addresses</code>. The station
+puts an IPv6 address in its name only once a test from outside has reached
+it, so a router that keeps IPv6 closed costs nothing.</p>
 
 <h3 id="forward"><a href="#forward">Step 3. Open ports 80 and 443</a></h3>
 <p>Make three rules, one per port. Every router asks for the same few things:</p>
@@ -333,6 +337,11 @@ differently.</p>
   port requested externally <code>4242</code>, both ticks &rarr; <em>OK</em>.</li>
   <li><em>Apply</em>. The device's line now lists three shares, for IPv4 and
   IPv6.</li>
+  <li>For IPv6, the FRITZ!Box opens the ports only for the device's
+  <em>IPv6 interface ID</em>, shown when you edit the device under
+  <em>Port Sharing</em>. It must be the last four groups of the address the
+  station's log names (<code>public name: public addresses</code>); if it
+  differs, enter that one and <em>OK</em>.</li>
 </ol>
 <p>Instead of steps 4 and 5 you can tick <em>Permit independent port sharing
 for this device</em> and let the station open the ports itself.</p>
