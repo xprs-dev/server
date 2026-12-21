@@ -146,6 +146,39 @@ More names can point at the same server, a hub's own name for instance:
 and added to the certificate after the station's own name, which stays its
 published address. Their DNS records are the operator's.
 
+## A name that is the portal: `portal_host`
+
+[xprs.dev/in](https://xprs.dev/in) is the app a browser opens to reach ANY
+station over Reticulum: it finds the station, opens a link to it, checks its
+proof and then shows that station's portal page. It is all static, so a
+server can serve it itself. Name one of its names in `portal_host` (or
+`--portal-host`) and that one name becomes the app:
+
+| | |
+|---|---|
+| `xprs.chat/X3N5K5` | that station's portal |
+| `xprs.chat/g/<name>` | that group's |
+| `xprs.chat/` | the visitor's own, on an archive that keeps their mail |
+
+The address is then as short as the name, the app installs under it, and the
+gateway it opens its Reticulum link through is this same server on the same
+origin. Every other name of the server is unchanged and still serves this
+station's own web chat page, and `/api/...`, `/rns` and `/lib/...` stay the
+station's doors on this name too.
+
+The name needs a certificate like any other: put it in `also_names`, and
+point its DNS at this server.
+
+```yaml
+portal_host: xprs.chat
+also_names: [xprs.chat, www.xprs.chat]
+```
+
+The app is inside the binary, like the page: `tool/sync_shell.sh` refreshes
+`web/shell/` and `lib/web/portal_shell.dart` from the site repository
+(`xprs-dev/xprs-dev.github.io`, `in/`), and `test/portal_site_test.dart`
+fails when they are out of date.
+
 One server keeps the zone for everybody: `names_zone` and `names_token`
 (a deSEC token) in its config make it the keeper, reachable at
 `names.<zone>`. Records live in a zxdb store under its data directory. An
@@ -225,6 +258,8 @@ config file > built-in default**.
 | `nickname` | `--nickname` | Archive | name given to a new identity; a station still named "XPRS server" (the former default) is renamed |
 | `public_archiver` | `--[no-]public-archiver` | on | keep public history for others |
 | `public_moderators` | `--[no-]public-moderators` | on | honour removals in the Regional and Global rooms by the keys listed at xprs.dev/moderators.json |
+| `also_names` | `--also-name <host>` (repeat) | none | more names that point here, put on the certificate |
+| `portal_host` | `--portal-host` | none | one of this server's names serves the portal app (above) instead of this station's page |
 | `data_dir` | `--data-dir` | HOME as it is | identity, archive, settings |
 | `log_file` | `--log-file` | stdout only | also append the log here |
 
