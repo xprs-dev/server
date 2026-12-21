@@ -664,4 +664,23 @@ void main() {
     }
     expect(defaultConfigYaml(), contains('# portal_host:'));
   });
+
+  test('email_domains and email_port: off and 25 by default', () {
+    final d = ServerConfig.resolve();
+    expect(d.emailDomains, isEmpty);
+    expect(d.emailPort, 25);
+    final c = ServerConfig.resolve(
+        file: {'email_domains': [' XPRS.Chat ', 'xprs.chat'], 'email_port': 2525});
+    expect(c.emailDomains, ['xprs.chat']);
+    expect(c.emailPort, 2525);
+    expect(
+      ServerConfig.resolve(cli: {'email_domains': ['xprs.chat']}).emailDomains,
+      ['xprs.chat'],
+    );
+    expect(() => ServerConfig.resolve(file: {'email_domains': ['@xprs.chat']}),
+        throwsA(isA<ConfigException>()));
+    expect(() => ServerConfig.resolve(file: {'email_port': 0}),
+        throwsA(isA<ConfigException>()));
+    expect(defaultConfigYaml(), contains('# email_domains:'));
+  });
 }

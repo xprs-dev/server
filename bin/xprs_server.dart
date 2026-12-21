@@ -35,6 +35,7 @@ import 'package:xprs_core/src/services/xprs/xprs_station_facts.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/station/rns_gateway_io.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
+import 'package:xprs_core/src/services/station/email/email_listener_io.dart';
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
 import 'package:xprs_server/bots/bot_cli.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
@@ -451,6 +452,27 @@ Future<void> _run(
     station.alsoLocal = r.isOwnPublic;
   }
 
+  // The e-mail gateway (core XprsEmailGateway, the app docs/plan-email.md):
+  // mail to <callsign>@<domain> becomes XPRS mail for that callsign. STARTTLS
+  // with the station certificate when it has one.
+  XprsEmailGateway? email;
+  if (config.emailDomains.isNotEmpty) {
+    final g = XprsEmailGateway(
+      domains: config.emailDomains.toSet(),
+      spoolDir: '$home/.local/share/xprs/email-spool',
+      tlsDir: config.publicName ? '$home/.local/share/xprs/tls' : null,
+      port: config.emailPort,
+      hostname: 'mail.${config.emailDomains.first}',
+    );
+    try {
+      await g.start();
+      email = g;
+    } catch (e) {
+      LogService.instance
+          .add('email: cannot listen on port ${config.emailPort}: $e');
+    }
+  }
+
   final done = Completer<void>();
   // The owner's station API (firmware docs/station-api.md): what only the
   // server knows of itself, beside the addresses and disk the core reads.
@@ -489,6 +511,7 @@ Future<void> _run(
   namesStore?.close();
   desec?.close();
   await reach?.stop();
+  await email?.stop();
   await web.stop();
   await station.stop();
   await log?.close();

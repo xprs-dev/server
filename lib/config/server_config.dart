@@ -46,6 +46,8 @@ class ServerConfig {
     this.meshtasticMqtt = const [],
     this.alsoNames = const [],
     this.portalHost,
+    this.emailDomains = const [],
+    this.emailPort = 25,
     required this.sources,
   });
 
@@ -116,6 +118,16 @@ class ServerConfig {
   /// certificate. See lib/http/portal_site.dart.
   final String? portalHost;
 
+  /// The domains this server takes e-mail for, as a gateway into XPRS
+  /// (docs/plan-email.md in the app): mail to `<callsign>@<domain>` becomes
+  /// XPRS mail for that callsign. The domain MX record must name this
+  /// server. Empty: no e-mail.
+  final List<String> emailDomains;
+
+  /// The SMTP port the e-mail gateway listens on (25; below 1024 needs the
+  /// service's CAP_NET_BIND_SERVICE, which the system service has).
+  final int emailPort;
+
   /// Directories shared read-only as XPRS folders (XPRS.md 7.7.3): every
   /// file in them is held, readable in ranges over HTTP and Reticulum, and
   /// listed in a signed folder (`/srv/maps`). Empty: none.
@@ -174,6 +186,8 @@ class ServerConfig {
     'meshtastic_mqtt',
     'also_names',
     'portal_host',
+    'email_domains',
+    'email_port',
   ];
 
   /// A new station's name: none. Its owner gives one (setup asks, or
@@ -214,6 +228,8 @@ class ServerConfig {
     'meshtastic_mqtt': <String>[],
     'also_names': <String>[],
     'portal_host': null,
+    'email_domains': <String>[],
+    'email_port': 25,
   };
 
   /// Layers [file] then [cli] over the defaults. Both maps use the snake_case
@@ -271,6 +287,9 @@ class ServerConfig {
       ),
       alsoNames: List<String>.unmodifiable(values['also_names'] as List<String>),
       portalHost: values['portal_host'] as String?,
+      emailDomains:
+          List<String>.unmodifiable(values['email_domains'] as List<String>),
+      emailPort: values['email_port'] as int,
       sources: Map.unmodifiable(src),
     );
   }
@@ -307,6 +326,8 @@ class ServerConfig {
       'meshtastic_mqtt': meshtasticMqtt.isEmpty ? '(off)' : meshtasticMqtt,
       'also_names': alsoNames.isEmpty ? '(none)' : alsoNames,
       'portal_host': portalHost ?? '(none)',
+      'email_domains': emailDomains.isEmpty ? '(off)' : emailDomains,
+      'email_port': emailPort,
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
     return [
@@ -354,6 +375,7 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
       case 'http_port':
       case 'https_port':
       case 'rns_port':
+      case 'email_port':
         if (v is! int || v < 1 || v > 65535) throw bad('a port, 1-65535');
         out[k] = v;
       case 'public_archive':
@@ -393,6 +415,19 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
           final l = n is String ? n.trim().toLowerCase() : '';
           if (!host.hasMatch(l)) {
             throw bad('a list of host names, such as hub1.xprs.dev');
+          }
+          if (!names.contains(l)) names.add(l);
+        }
+        out[k] = names;
+      case 'email_domains':
+        final list = v is List ? v : [v];
+        final names = <String>[];
+        final host = RegExp(
+            r'^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$');
+        for (final n in list) {
+          final l = n is String ? n.trim().toLowerCase() : '';
+          if (!host.hasMatch(l)) {
+            throw bad('a list of domains, such as xprs.chat');
           }
           if (!names.contains(l)) names.add(l);
         }
@@ -735,6 +770,15 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # it. Put the name in also_names too (or make it the station's own), so it
 # gets a certificate. Every other name is unchanged.
 # portal_host: xprs.chat
+
+# Take e-mail for these domains, as a gateway into XPRS: mail to
+# <callsign>@<domain> becomes XPRS mail for that callsign, sealed so only
+# its holder reads it, and goes to their archives. Each domain MX record
+# must name this server, and its port 25 must be reachable. Off by default.
+# email_domains:
+#   - xprs.chat
+# The SMTP port (25 is what other mail servers connect to).
+# email_port: 25
 
 # The server's own data directory (identity, archive, settings). The core
 # keeps its tree under HOME, so the server sets HOME to this.

@@ -125,6 +125,12 @@ ArgParser buildParser() => ArgParser()
     help: 'another name that points at this server (hub1.xprs.dev), put on '
         'its certificate after its own name, repeatable',
   )
+  ..addMultiOption(
+    'email-domain',
+    help: 'take e-mail for this domain as a gateway into XPRS '
+        '(<callsign>@<domain>), repeatable',
+  )
+  ..addOption('email-port', help: 'SMTP port of the e-mail gateway (default 25)')
   ..addOption(
     'portal-host',
     help: 'serve the portal app (xprs.dev/in) at the root of this name of '
@@ -274,6 +280,8 @@ Invocation parseInvocation(List<String> argv) {
   if (r.wasParsed('share-dir')) o['share_dirs'] = r['share-dir'];
   if (r.wasParsed('also-name')) o['also_names'] = r['also-name'];
   if (r.wasParsed('portal-host')) o['portal_host'] = r['portal-host'];
+  if (r.wasParsed('email-domain')) o['email_domains'] = r['email-domain'];
+  if (r.wasParsed('email-port')) port('email-port', 'email_port');
   if (r.wasParsed('meshtastic-mqtt')) {
     o['meshtastic_mqtt'] = r['meshtastic-mqtt'];
   }
