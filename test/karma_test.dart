@@ -25,6 +25,7 @@ import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_groups.dart';
+import 'package:xprs_core/src/services/xprs/xprs_profiles.dart';
 import 'package:xprs_core/src/services/xprs/xprs_id.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
@@ -236,6 +237,19 @@ class FakeTelegram {
           'message_thread_id': thread,
           'is_topic_message': true,
           'forum_topic_created': {'name': name, 'icon_color': 7322096},
+        },
+      });
+
+  /// Topic [thread] of group chat [chat] renamed [name] there.
+  void topicEdited(int chat, String title, int thread, String name) => _push({
+        'message': {
+          'message_id': _next,
+          'from': {'id': 7, 'is_bot': false, 'first_name': 'Admin'},
+          'chat': {'id': chat, 'type': 'supergroup', 'title': title, 'is_forum': true},
+          'date': 1797666601,
+          'message_thread_id': thread,
+          'is_topic_message': true,
+          'forum_topic_edited': {'name': name},
         },
       });
 
@@ -666,6 +680,12 @@ void main() {
         'the folder of a new topic');
     final logistics = XprsGroups.instance.statingGroup('telegram', 'TG6022650135H88')!;
     await until(() => XprsGroups.instance.nickOf(logistics) == 'Logistics', 'named');
+    // Renamed there: the folder follows, the name as written, accents kept.
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    tg.topicEdited(chat, 'Bridge test', 88, 'Logística e viagens');
+    // Said by the core as the folder's admin, kept as its name here.
+    bool renamed(String g, String nick) => XprsProfiles.instance.nickFor(g) == nick;
+    await until(() => renamed(logistics, 'Logística_e_viagens'), 'renamed as on Telegram');
 
     // The topics that were there before her: Telegram lists them to a
     // person, never to a bot, so the app of somebody in the group says each
@@ -712,6 +732,11 @@ void main() {
     expect(again['m'], contains('already'));
     expect(tg.memberAsks, asks);
     expect(XprsGroups.instance.statingGroup('telegram', 'TG6022650135H91'), old);
+    // Said with another name (renamed while she was away): renamed.
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect((await ztopic('TG6022650135H91', 'News and happenings'))['code'], '200');
+    await until(() => renamed(old, 'News_and_happenings'),
+        'renamed by a member who sees the new name');
     // Words written in that topic later go into the same folder.
     tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'first bulletin',
         topic: 91, topicName: 'Bulletins and news');
