@@ -694,7 +694,23 @@ void main() {
     expect(defaultConfigYaml(), contains('# email_domains:'));
     expect(d.emailSend, 'off');
     expect(ServerConfig.resolve(file: {'email_send': 'MOCK'}).emailSend, 'mock');
-    expect(() => ServerConfig.resolve(file: {'email_send': 'on'}),
+    expect(ServerConfig.resolve(file: {'email_send': 'on'}).emailSend, 'on');
+    expect(ServerConfig.resolve(file: {'email_send': true}).emailSend, 'on');
+    expect(() => ServerConfig.resolve(file: {'email_send': 'yes'}),
+        throwsA(isA<ConfigException>()));
+  });
+
+  test('email_relay: host:port, and its password is never printed', () {
+    expect(ServerConfig.resolve().emailRelay, isNull);
+    final c = ServerConfig.resolve(file: {
+      'email_relay': 'smtp.example.org:587',
+      'email_relay_user': 'me',
+      'email_relay_password': 'hunter2',
+    });
+    expect(c.emailRelay, 'smtp.example.org:587');
+    expect(c.emailRelayPassword, 'hunter2');
+    expect('${c.describe()}', isNot(contains('hunter2')));
+    expect(() => ServerConfig.resolve(file: {'email_relay': 'smtp.example.org'}),
         throwsA(isA<ConfigException>()));
   });
 }

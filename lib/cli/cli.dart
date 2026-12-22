@@ -133,7 +133,7 @@ ArgParser buildParser() => ArgParser()
   ..addOption('email-port', help: 'SMTP port of the e-mail gateway (default 25)')
   ..addOption('ssh-port', help: 'port of the SSH door (default 2222, 0 closes it)')
   ..addOption('telnet-port', help: 'port of the Telnet door (default 0, closed)')
-  ..addOption('email-send', help: 'Mail to other domains: off or mock (default off)')
+  ..addOption('email-send', help: 'Mail to other domains: off, on or mock (default off)')
   ..addOption(
     'portal-host',
     help: 'serve the portal app (xprs.dev/in) at the root of this name of '

@@ -37,6 +37,8 @@ import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/station/rns_gateway_io.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
 import 'package:xprs_core/src/services/station/email/email_listener_io.dart';
+import 'package:xprs_core/src/services/station/email/email_outbound_io.dart'
+    show EmailRelay;
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
 import 'package:xprs_server/bots/bot_cli.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
@@ -465,6 +467,7 @@ Future<void> _run(
       port: config.emailPort,
       hostname: 'mail.${config.emailDomains.first}',
       send: config.emailSend,
+      relay: _emailRelay(config),
     );
     try {
       await g.start();
@@ -524,6 +527,16 @@ Future<void> _run(
   await station.stop();
   await log?.close();
   exit(restarting ? 75 : 0);
+}
+
+/// The server mail to other domains goes through, when the config names one.
+EmailRelay? _emailRelay(ServerConfig config) {
+  final r = config.emailRelay;
+  if (r == null) return null;
+  final at = r.lastIndexOf(':');
+  return EmailRelay(r.substring(0, at), int.parse(r.substring(at + 1)),
+      user: config.emailRelayUser ?? '',
+      password: config.emailRelayPassword ?? '');
 }
 
 /// Runs this same program again with HOME=[home]; returns its exit code.

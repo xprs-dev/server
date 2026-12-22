@@ -51,6 +51,9 @@ class ServerConfig {
     this.sshPort = 2222,
     this.telnetPort = 0,
     this.emailSend = 'off',
+    this.emailRelay,
+    this.emailRelayUser,
+    this.emailRelayPassword,
     required this.sources,
   });
 
@@ -147,6 +150,12 @@ class ServerConfig {
   /// inside XPRS either way.
   final String emailSend;
 
+  /// `host:port` of a server that sends mail on to other domains, with its
+  /// login; null sends straight to each domain. Never used without TLS.
+  final String? emailRelay;
+  final String? emailRelayUser;
+  final String? emailRelayPassword;
+
   /// Directories shared read-only as XPRS folders (XPRS.md 7.7.3): every
   /// file in them is held, readable in ranges over HTTP and Reticulum, and
   /// listed in a signed folder (`/srv/maps`). Empty: none.
@@ -210,6 +219,9 @@ class ServerConfig {
     'ssh_port',
     'telnet_port',
     'email_send',
+    'email_relay',
+    'email_relay_user',
+    'email_relay_password',
   ];
 
   /// A new station's name: none. Its owner gives one (setup asks, or
@@ -255,6 +267,9 @@ class ServerConfig {
     'ssh_port': 2222,
     'telnet_port': 0,
     'email_send': 'off',
+    'email_relay': null,
+    'email_relay_user': null,
+    'email_relay_password': null,
   };
 
   /// Layers [file] then [cli] over the defaults. Both maps use the snake_case
@@ -318,6 +333,9 @@ class ServerConfig {
       sshPort: values['ssh_port'] as int,
       telnetPort: values['telnet_port'] as int,
       emailSend: values['email_send'] as String,
+      emailRelay: values['email_relay'] as String?,
+      emailRelayUser: values['email_relay_user'] as String?,
+      emailRelayPassword: values['email_relay_password'] as String?,
       sources: Map.unmodifiable(src),
     );
   }
@@ -359,6 +377,10 @@ class ServerConfig {
       'ssh_port': sshPort == 0 ? '0 (closed)' : sshPort,
       'telnet_port': telnetPort == 0 ? '0 (closed)' : telnetPort,
       'email_send': emailSend,
+      'email_relay': emailRelay ?? '(none)',
+      'email_relay_user': emailRelayUser ?? '(none)',
+      // Never the password itself: print-config goes to terminals and logs.
+      'email_relay_password': emailRelayPassword == null ? '(none)' : '(set)',
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
     return [
@@ -423,8 +445,23 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
         out[k] = v;
       case 'email_send':
         final m = '$v'.trim().toLowerCase();
-        if (m != 'off' && m != 'mock') throw bad('off or mock');
-        out[k] = m;
+        // YAML reads a bare on / off as text here, some writers as a bool.
+        final w = m == 'true' ? 'on' : (m == 'false' ? 'off' : m);
+        if (w != 'off' && w != 'on' && w != 'mock') throw bad('off, on or mock');
+        out[k] = w;
+      case 'email_relay':
+        if (!RegExp(r'^[A-Za-z0-9.-]+:\d{1,5}$').hasMatch('$v'.trim())) {
+          throw bad('host:port, for example smtp.example.org:587');
+        }
+        out[k] = '$v'.trim();
+      case 'email_relay_user':
+        out[k] = '$v'.trim();
+      case 'email_relay_password':
+        // Not repeated in the error.
+        if ('$v'.trim().isEmpty) {
+          throw ConfigException("$from: '$k' is empty");
+        }
+        out[k] = '$v';
       case 'hubs':
         final list = v is List ? v : [v];
         final hubs = <String>[];
@@ -818,10 +855,18 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 #   - xprs.chat
 # The SMTP port (25 is what other mail servers connect to).
 # email_port: 25
-# Mail written to other domains: off, or mock (recorded for tests at
-# /api/email/sent on this machine, never delivered). Mail between people
-# of these domains stays inside XPRS either way.
+# Mail written to other domains: off, on (delivered), or mock (recorded for
+# tests at /api/email/sent on this machine, never delivered). Mail between
+# people of these domains stays inside XPRS either way. Before turning it on,
+# the domain needs an SPF record naming this server: v=spf1 mx -all
 # email_send: off
+# Many mail providers refuse mail that comes straight from a home internet
+# connection. A relay (the SMTP service of a mail provider or host) sends it
+# on instead; the SPF record of the domain must then include that service.
+# The login is used only over TLS and is never printed.
+# email_relay: smtp.example.org:587
+# email_relay_user: ...
+# email_relay_password: ...
 
 # The SSH door: people who enrolled terminal access from their phone log
 # in with `ssh <callsign>@<this server>` (their SSH key or their PIN) and
