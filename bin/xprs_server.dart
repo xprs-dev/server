@@ -19,6 +19,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:reticulum/reticulum.dart' show NostrCrypto;
+import 'package:xprs_core/src/services/bridges/terminal/xprs_terminal.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/names/desec_dns_io.dart';
 import 'package:xprs_core/src/services/names/names_keeper.dart';
@@ -475,12 +476,10 @@ Future<void> _run(
     }
   }
 
-  // The SSH door (core TerminalDoors, the app docs/plan-ssh.md): open on
-  // a server unless its config closes it.
-  final doorPrefs = await PreferencesService.instance();
-  doorPrefs.sshDoorOn = config.sshPort > 0;
-  if (config.sshPort > 0) doorPrefs.sshDoorPort = config.sshPort;
-  await StationHost.instance.applyTerminalDoors();
+  // The terminal doors (core XprsTerminal, the app docs/plan-ssh.md), as
+  // the config says.
+  await XprsTerminal.instance
+      .configure(ssh: config.sshPort, telnet: config.telnetPort);
 
   final done = Completer<void>();
   // The owner's station API (firmware docs/station-api.md): what only the
