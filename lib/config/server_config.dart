@@ -48,6 +48,7 @@ class ServerConfig {
     this.portalHost,
     this.emailDomains = const [],
     this.emailPort = 25,
+    this.sshPort = 2222,
     this.emailSend = 'off',
     required this.sources,
   });
@@ -129,6 +130,12 @@ class ServerConfig {
   /// service's CAP_NET_BIND_SERVICE, which the system service has).
   final int emailPort;
 
+  /// The port of the SSH door (app docs/plan-ssh.md): people who enrolled
+  /// terminal access from their phone log in here. 2222, because port 22
+  /// is the machine own OpenSSH; the router maps the public 22 here. 0
+  /// closes it.
+  final int sshPort;
+
   /// Writing mail out to other domains: `off`, or `mock`, which records
   /// what it would send (the test API, `/api/email/sent` on this machine)
   /// and delivers nothing. Mail between people of [emailDomains] stays
@@ -195,6 +202,7 @@ class ServerConfig {
     'portal_host',
     'email_domains',
     'email_port',
+    'ssh_port',
     'email_send',
   ];
 
@@ -238,6 +246,7 @@ class ServerConfig {
     'portal_host': null,
     'email_domains': <String>[],
     'email_port': 25,
+    'ssh_port': 2222,
     'email_send': 'off',
   };
 
@@ -299,6 +308,7 @@ class ServerConfig {
       emailDomains:
           List<String>.unmodifiable(values['email_domains'] as List<String>),
       emailPort: values['email_port'] as int,
+      sshPort: values['ssh_port'] as int,
       emailSend: values['email_send'] as String,
       sources: Map.unmodifiable(src),
     );
@@ -338,6 +348,7 @@ class ServerConfig {
       'portal_host': portalHost ?? '(none)',
       'email_domains': emailDomains.isEmpty ? '(off)' : emailDomains,
       'email_port': emailPort,
+      'ssh_port': sshPort == 0 ? '0 (closed)' : sshPort,
       'email_send': emailSend,
     };
     final w = keys.fold<int>(0, (m, k) => k.length > m ? k.length : m);
@@ -388,6 +399,9 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
       case 'rns_port':
       case 'email_port':
         if (v is! int || v < 1 || v > 65535) throw bad('a port, 1-65535');
+        out[k] = v;
+      case 'ssh_port':
+        if (v is! int || v < 0 || v > 65535) throw bad('a port, 0-65535');
         out[k] = v;
       case 'public_archive':
       case 'public_moderators':
@@ -798,6 +812,13 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # /api/email/sent on this machine, never delivered). Mail between people
 # of these domains stays inside XPRS either way.
 # email_send: off
+
+# The SSH door: people who enrolled terminal access from their phone log
+# in with `ssh <callsign>@<this server>` (their SSH key or their PIN) and
+# find XPRS as folders. Port 22 is usually this machine own OpenSSH, so
+# the door listens on 2222 and the router maps the public port 22 to it.
+# 0 closes it.
+# ssh_port: 2222
 
 # The server's own data directory (identity, archive, settings). The core
 # keeps its tree under HOME, so the server sets HOME to this.

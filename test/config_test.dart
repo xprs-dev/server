@@ -665,6 +665,14 @@ void main() {
     expect(defaultConfigYaml(), contains('# portal_host:'));
   });
 
+  test('ssh_port: 2222 by default, 0 closes it, a bad value is refused', () {
+    expect(ServerConfig.resolve().sshPort, 2222);
+    expect(ServerConfig.resolve(file: {'ssh_port': 0}).sshPort, 0);
+    expect(ServerConfig.resolve(file: {'ssh_port': 22}).sshPort, 22);
+    expect(() => ServerConfig.resolve(file: {'ssh_port': 70000}),
+        throwsA(isA<ConfigException>()));
+  });
+
   test('email_domains and email_port: off and 25 by default', () {
     final d = ServerConfig.resolve();
     expect(d.emailDomains, isEmpty);

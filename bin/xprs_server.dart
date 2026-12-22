@@ -475,6 +475,13 @@ Future<void> _run(
     }
   }
 
+  // The SSH door (core TerminalDoors, the app docs/plan-ssh.md): open on
+  // a server unless its config closes it.
+  final doorPrefs = await PreferencesService.instance();
+  doorPrefs.sshDoorOn = config.sshPort > 0;
+  if (config.sshPort > 0) doorPrefs.sshDoorPort = config.sshPort;
+  await StationHost.instance.applyTerminalDoors();
+
   final done = Completer<void>();
   // The owner's station API (firmware docs/station-api.md): what only the
   // server knows of itself, beside the addresses and disk the core reads.
