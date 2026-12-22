@@ -472,7 +472,9 @@ Future<void> _run(
     );
     g.stationNames = () => [
           for (final u in reach?.urls ?? const <String>[])
-            if (Uri.tryParse(u)?.host case final h? when h.isNotEmpty) h
+            if (Uri.tryParse(u)?.host case final h?
+                when h.startsWith('${station.callsign.toLowerCase()}.'))
+              h
         ];
     try {
       await g.start();
