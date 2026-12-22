@@ -146,7 +146,7 @@ class ServerConfig {
   /// [sshPort], told to those who set up access. 0: the same.
   final int sshPublicPort;
 
-  /// The port of the Telnet door: the same, unencrypted, and a PIN only from
+  /// The port of the Telnet door: the same, unencrypted, and a password only from
   /// people who allowed it. 0 (the default) keeps it closed.
   final int telnetPort;
 
@@ -900,7 +900,7 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # email_relay_password: ...
 
 # The SSH door: people who enrolled terminal access from their phone log
-# in with `ssh <callsign>@<this server>` (their SSH key or their PIN) and
+# in with `ssh <callsign>@<this server>` (their SSH key or their password) and
 # find XPRS as folders. Port 22 is usually this machine own OpenSSH, so
 # the door listens on 2222 and the router maps the public port 22 to it.
 # 0 closes it.
