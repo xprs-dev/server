@@ -310,7 +310,7 @@ class SystemdBackend implements AutostartBackend {
                 dataDir: l.dataDir,
                 shareDirs: dirs,
               ),
-              420,
+              system ? 420 : 384,
             );
             return;
           }
@@ -400,6 +400,12 @@ class SystemdBackend implements AutostartBackend {
           }
         }),
       if (system)
+        // It may hold passwords and tokens: root writes it, the server
+        // reads it, nobody else.
+        ServiceStep('close $cfg to other users', () async {
+          await Process.run('chown', ['root:xprs', cfg]);
+          await Process.run('chmod', ['640', cfg]);
+        }),
         ServiceStep('give ${l.dataDir} to xprs', () async {
           final r = await Process.run('chown', ['-R', 'xprs:xprs', l.dataDir]);
           if (r.exitCode != 0) {
