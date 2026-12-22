@@ -36,6 +36,7 @@ import 'package:xprs_core/src/services/xprs/xprs_station_facts.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/station/rns_gateway_io.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
+import 'package:xprs_core/src/services/station/email/email_dkim_key_io.dart';
 import 'package:xprs_core/src/services/station/email/email_listener_io.dart';
 import 'package:xprs_core/src/services/station/email/email_outbound_io.dart'
     show EmailRelay;
@@ -469,9 +470,25 @@ Future<void> _run(
       send: config.emailSend,
       relay: _emailRelay(config),
     );
+    g.stationNames = () => [
+          for (final u in reach?.urls ?? const <String>[])
+            if (Uri.tryParse(u)?.host case final h? when h.isNotEmpty) h
+        ];
     try {
       await g.start();
       email = g;
+      // A keeper writes DNS for its own zone: the key mail is signed with
+      // goes under its own name there, with nothing for anybody to do.
+      final dns = desec, zone = config.namesZone, key = g.dkim;
+      if (dns != null && zone != null && key != null) {
+        final own = station.callsign.toLowerCase();
+        unawaited(dns
+            .setTxt('${EmailDkimKey.selector}._domainkey.$own', key.record)
+            .then((_) => LogService.instance
+                .add('email: the signing key is published for $own.$zone'))
+            .catchError((Object e) => LogService.instance
+                .add('email: the signing key was not published: $e')));
+      }
       StationWebServer.emailApi = g.serveHttp;
     } catch (e) {
       LogService.instance
