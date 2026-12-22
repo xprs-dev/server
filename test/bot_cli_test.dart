@@ -90,4 +90,31 @@ void main() {
     expect(bots.bot(b.callsign)!.allow, 'X1ABCD,X1EFGH');
     expect(await runBotCli(['allow', b.callsign]), 2);
   });
+
+  test('kv takes a file as its UTF-8 bytes, accents and all', () async {
+    final root = await Directory.systemTemp.createTemp('server-bot-kv-');
+    addTearDown(() => root.delete(recursive: true));
+    XprsBotArchive.root = () => wappPackageStorage(root.path);
+    final bots = XprsBots.instance
+      ..resetForTest()
+      ..air = ((w) async {})
+      ..keyOf = ((c) => null)
+      ..owners = (() => ['X1OWNR'])
+      ..holds = null
+      ..handTo = null
+      ..receiptHolders = null
+      ..bind = null
+      ..lx = null;
+    addTearDown(() {
+      bots.resetForTest();
+      XprsBotArchive.closeAll();
+    });
+    final b = (await bots.create(nick: 'Karma', runner: kServerRunner))!;
+    final f = File('${root.path}/names.txt')..writeAsStringSync('name 1 2 Sugestões\n');
+    expect(await runBotCli(['kv', b.callsign, 'sync', f.path]), 0);
+    final kv = jsonDecode(utf8.decode(XprsBotArchive.of(b.callsign)!.files.readBytesSync('kv.json')!))
+        as Map<String, dynamic>;
+    // What the script reads back is the file's UTF-8 (one character a byte).
+    expect(utf8.decode((kv['sync'] as String).codeUnits), 'name 1 2 Sugestões');
+  });
 }

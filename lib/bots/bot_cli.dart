@@ -112,7 +112,10 @@ Future<int> runBotCli(List<String> args) async {
           kv.addAll(jsonDecode(utf8.decode(old)) as Map<String, dynamic>);
         } catch (_) {}
       }
-      kv[args[2]] = f.readAsStringSync().trim();
+      // kv.json keeps a value as its bytes, one character a byte (as both
+      // hosts read it back): a file's UTF-8, not its text, or an accent
+      // reaches the script as a broken byte.
+      kv[args[2]] = String.fromCharCodes(utf8.encode(f.readAsStringSync().trim()));
       files.writeStringSync('kv.json', jsonEncode(kv));
       stdout.writeln('$call: kv ${args[2]} set');
       return 0;
