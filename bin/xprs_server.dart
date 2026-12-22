@@ -482,7 +482,10 @@ Future<void> _run(
   // The terminal doors (core XprsTerminal, the app docs/plan-ssh.md), as
   // the config says.
   await XprsTerminal.instance
-      .configure(ssh: config.sshPort, telnet: config.telnetPort);
+      .configure(
+          ssh: config.sshPort,
+          telnet: config.telnetPort,
+          publicSsh: config.sshPublicPort);
 
   final done = Completer<void>();
   // The owner's station API (firmware docs/station-api.md): what only the

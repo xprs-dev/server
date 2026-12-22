@@ -668,6 +668,7 @@ void main() {
   test('ssh_port: 2222 by default, 0 closes it, a bad value is refused', () {
     expect(ServerConfig.resolve().sshPort, 2222);
     expect(ServerConfig.resolve().telnetPort, 0);
+    expect(ServerConfig.resolve(file: {'ssh_public_port': 22}).sshPublicPort, 22);
     expect(ServerConfig.resolve(file: {'telnet_port': 2323}).telnetPort, 2323);
     expect(ServerConfig.resolve(file: {'ssh_port': 0}).sshPort, 0);
     expect(ServerConfig.resolve(file: {'ssh_port': 22}).sshPort, 22);

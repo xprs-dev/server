@@ -49,6 +49,7 @@ class ServerConfig {
     this.emailDomains = const [],
     this.emailPort = 25,
     this.sshPort = 2222,
+    this.sshPublicPort = 0,
     this.telnetPort = 0,
     this.emailSend = 'off',
     this.emailRelay,
@@ -140,6 +141,10 @@ class ServerConfig {
   /// closes it.
   final int sshPort;
 
+  /// The port people use from outside when the router maps another one to
+  /// [sshPort], told to those who set up access. 0: the same.
+  final int sshPublicPort;
+
   /// The port of the Telnet door: the same, unencrypted, and a PIN only from
   /// people who allowed it. 0 (the default) keeps it closed.
   final int telnetPort;
@@ -217,6 +222,7 @@ class ServerConfig {
     'email_domains',
     'email_port',
     'ssh_port',
+    'ssh_public_port',
     'telnet_port',
     'email_send',
     'email_relay',
@@ -265,6 +271,7 @@ class ServerConfig {
     'email_domains': <String>[],
     'email_port': 25,
     'ssh_port': 2222,
+    'ssh_public_port': 0,
     'telnet_port': 0,
     'email_send': 'off',
     'email_relay': null,
@@ -331,6 +338,7 @@ class ServerConfig {
           List<String>.unmodifiable(values['email_domains'] as List<String>),
       emailPort: values['email_port'] as int,
       sshPort: values['ssh_port'] as int,
+      sshPublicPort: values['ssh_public_port'] as int,
       telnetPort: values['telnet_port'] as int,
       emailSend: values['email_send'] as String,
       emailRelay: values['email_relay'] as String?,
@@ -375,6 +383,7 @@ class ServerConfig {
       'email_domains': emailDomains.isEmpty ? '(off)' : emailDomains,
       'email_port': emailPort,
       'ssh_port': sshPort == 0 ? '0 (closed)' : sshPort,
+      'ssh_public_port': sshPublicPort == 0 ? '0 (the same)' : sshPublicPort,
       'telnet_port': telnetPort == 0 ? '0 (closed)' : telnetPort,
       'email_send': emailSend,
       'email_relay': emailRelay ?? '(none)',
@@ -432,6 +441,7 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
         if (v is! int || v < 1 || v > 65535) throw bad('a port, 1-65535');
         out[k] = v;
       case 'ssh_port':
+      case 'ssh_public_port':
       case 'telnet_port':
         if (v is! int || v < 0 || v > 65535) throw bad('a port, 0-65535');
         out[k] = v;
@@ -874,6 +884,9 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # the door listens on 2222 and the router maps the public port 22 to it.
 # 0 closes it.
 # ssh_port: 2222
+# The port outside, when the router maps another one to it; people who set
+# up access are told this one.
+# ssh_public_port: 22
 # The same over Telnet, for old terminals. Telnet is not encrypted, so only
 # people who allowed it on their phone may log in this way. 0 keeps it
 # closed; 2323 is the usual port.
