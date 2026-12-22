@@ -469,6 +469,7 @@ Future<void> _run(
       hostname: 'mail.${config.emailDomains.first}',
       send: config.emailSend,
       relay: _emailRelay(config),
+      sendAs: config.emailSendAs,
     );
     g.stationNames = () => [
           for (final u in reach?.urls ?? const <String>[])
@@ -486,6 +487,8 @@ Future<void> _run(
         final own = station.callsign.toLowerCase();
         unawaited(dns
             .setTxt('${EmailDkimKey.selector}._domainkey.$own', key.record)
+            // And that this server, by its address, may send for the name.
+            .then((_) => dns.setTxt(own, 'v=spf1 a -all'))
             .then((_) => LogService.instance
                 .add('email: the signing key is published for $own.$zone'))
             .catchError((Object e) => LogService.instance

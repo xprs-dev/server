@@ -52,6 +52,7 @@ class ServerConfig {
     this.sshPublicPort = 0,
     this.telnetPort = 0,
     this.emailSend = 'off',
+    this.emailSendAs,
     this.emailRelay,
     this.emailRelayUser,
     this.emailRelayPassword,
@@ -155,6 +156,11 @@ class ServerConfig {
   /// inside XPRS either way.
   final String emailSend;
 
+  /// The domain mail to other domains is from, when `email_domains` is not
+  /// trusted yet; a server with a name of its own (`<callsign>.xprs.dev`)
+  /// can use that.
+  final String? emailSendAs;
+
   /// `host:port` of a server that sends mail on to other domains, with its
   /// login; null sends straight to each domain. Never used without TLS.
   final String? emailRelay;
@@ -225,6 +231,7 @@ class ServerConfig {
     'ssh_public_port',
     'telnet_port',
     'email_send',
+    'email_send_as',
     'email_relay',
     'email_relay_user',
     'email_relay_password',
@@ -274,6 +281,7 @@ class ServerConfig {
     'ssh_public_port': 0,
     'telnet_port': 0,
     'email_send': 'off',
+    'email_send_as': null,
     'email_relay': null,
     'email_relay_user': null,
     'email_relay_password': null,
@@ -341,6 +349,7 @@ class ServerConfig {
       sshPublicPort: values['ssh_public_port'] as int,
       telnetPort: values['telnet_port'] as int,
       emailSend: values['email_send'] as String,
+      emailSendAs: values['email_send_as'] as String?,
       emailRelay: values['email_relay'] as String?,
       emailRelayUser: values['email_relay_user'] as String?,
       emailRelayPassword: values['email_relay_password'] as String?,
@@ -386,6 +395,7 @@ class ServerConfig {
       'ssh_public_port': sshPublicPort == 0 ? '0 (the same)' : sshPublicPort,
       'telnet_port': telnetPort == 0 ? '0 (closed)' : telnetPort,
       'email_send': emailSend,
+      'email_send_as': emailSendAs ?? '(the domain of the writer)',
       'email_relay': emailRelay ?? '(none)',
       'email_relay_user': emailRelayUser ?? '(none)',
       // Never the password itself: print-config goes to terminals and logs.
@@ -459,6 +469,12 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
         final w = m == 'true' ? 'on' : (m == 'false' ? 'off' : m);
         if (w != 'off' && w != 'on' && w != 'mock') throw bad('off, on or mock');
         out[k] = w;
+      case 'email_send_as':
+        final d = '$v'.trim().toLowerCase();
+        if (!RegExp(r'^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$').hasMatch(d)) {
+          throw bad('a domain, for example x3abcd.xprs.dev');
+        }
+        out[k] = d;
       case 'email_relay':
         if (!RegExp(r'^[A-Za-z0-9.-]+:\d{1,5}$').hasMatch('$v'.trim())) {
           throw bad('host:port, for example smtp.example.org:587');
@@ -870,7 +886,12 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # people of these domains stays inside XPRS either way. Before turning it on,
 # the domain needs an SPF record naming this server: v=spf1 mx -all
 # email_send: off
-# Many mail providers refuse mail that comes straight from a home internet
+# A domain that is new, or on a blocklist, has its mail refused whatever the
+# mail says: look it up at https://check.spamhaus.org before anything else.
+# Until it is trusted, mail can leave under another name of this server, such
+# as its own <callsign>.xprs.dev; answers to it arrive as well.
+# email_send_as: x3abcd.xprs.dev
+# Some mail providers refuse mail that comes straight from a home internet
 # connection. A relay (the SMTP service of a mail provider or host) sends it
 # on instead; the SPF record of the domain must then include that service.
 # The login is used only over TLS and is never printed.

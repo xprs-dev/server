@@ -701,6 +701,14 @@ void main() {
         throwsA(isA<ConfigException>()));
   });
 
+  test('email_send_as: a domain, unset by default', () {
+    expect(ServerConfig.resolve().emailSendAs, isNull);
+    expect(ServerConfig.resolve(file: {'email_send_as': 'X3ABCD.xprs.dev'})
+        .emailSendAs, 'x3abcd.xprs.dev');
+    expect(() => ServerConfig.resolve(file: {'email_send_as': 'x3abcd'}),
+        throwsA(isA<ConfigException>()));
+  });
+
   test('email_relay: host:port, and its password is never printed', () {
     expect(ServerConfig.resolve().emailRelay, isNull);
     final c = ServerConfig.resolve(file: {
