@@ -30,6 +30,7 @@ import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/mesh/mesh_service.dart';
 import 'package:xprs_core/src/services/mqtt/xprs_mqtt_listener_io.dart';
 import 'package:xprs_core/src/services/preferences_service.dart';
+import 'package:xprs_core/src/services/reticulum/hub_redial.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
@@ -151,6 +152,11 @@ class Station {
     // The same net the app keeps under its uplinks: re-dial hubs that dropped.
     _hubTick = Timer.periodic(const Duration(minutes: 5), (_) => _topUpHubs());
     RnsService.instance.onLinkDown = () => unawaited(_topUpHubs());
+    // A hub that restarts is not listening yet: again in some seconds.
+    final redial = HubRedial(
+        attempt: _topUpHubs,
+        connected: () => RnsService.instance.connectedHubs);
+    RnsService.instance.uplinkDowns.listen(redial.lost);
     _shareFolders();
     unawaited(_serveCollections());
     // The released board firmware, kept and served by digest like a phone
