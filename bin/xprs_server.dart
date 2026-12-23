@@ -491,8 +491,11 @@ Future<void> _run(
             .setTxt('${EmailDkimKey.selector}._domainkey.$own', key.record)
             // And that this server, by its address, may send for the name.
             .then((_) => dns.setTxt(own, 'v=spf1 a -all'))
+            // And what to do with mail that claims the name and is neither
+            // (RFC 7489): refuse it. Receivers distrust a name without this.
+            .then((_) => dns.setTxt('_dmarc.$own', 'v=DMARC1; p=reject'))
             .then((_) => LogService.instance
-                .add('email: the signing key is published for $own.$zone'))
+                .add('email: the signing key, SPF and DMARC are published for $own.$zone'))
             .catchError((Object e) => LogService.instance
                 .add('email: the signing key was not published: $e')));
       }
