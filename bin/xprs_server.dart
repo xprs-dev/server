@@ -494,8 +494,11 @@ Future<void> _run(
             // And what to do with mail that claims the name and is neither
             // (RFC 7489): refuse it. Receivers distrust a name without this.
             .then((_) => dns.setTxt('_dmarc.$own', 'v=DMARC1; p=reject'))
+            // And that mail to it is taken here: a sender nobody can answer
+            // is another reason to distrust it.
+            .then((_) => dns.setMx(own, '$own.$zone'))
             .then((_) => LogService.instance
-                .add('email: the signing key, SPF and DMARC are published for $own.$zone'))
+                .add('email: the signing key, SPF, DMARC and MX are published for $own.$zone'))
             .catchError((Object e) => LogService.instance
                 .add('email: the signing key was not published: $e')));
       }
