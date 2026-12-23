@@ -392,6 +392,15 @@ void main() {
     expect(b.home.sh.path, '/');
   });
 
+  test('a post of another day is found by its time alone', () async {
+    final old = xprsSign(XprsPacket.parse('t:status f:${anna.call} ts:2026-12-01_10:05:41 m:an older post')!, anna.key);
+    XprsArchive.instance.admit(old, bearer: 'internet', tier: Tier.stranger);
+    final page = await b.type('cd status');
+    final at = RegExp(r'(\d\d:\d\d:\d\d)  \S+: an older post').firstMatch(page)![1]!;
+    expect(await b.type('show $at'), contains('an older post'));
+    expect(await b.type('show 03:03:03'), contains('no post at that time'));
+  });
+
   test('Chat and Status open together: each hears its own', () async {
     await a.type('cd status');
     await a.type('cd /chat/global');
