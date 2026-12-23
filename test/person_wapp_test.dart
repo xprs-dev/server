@@ -268,10 +268,9 @@ void main() {
     await a.type('cd chat');
     Future<List<String>> tab(String s) async => (await a.tab(s)).options;
     expect(await tab('cd glo'), ["'Global chat'/"]);
-    expect(await tab('do new'), contains('newgroup'));
+    expect(await tab('newg'), ['newgroup']);
     expect(await tab('open #gl'), ['#GLOBAL']);
     expect(await tab('open x1'), isEmpty);
-    expect(await tab('do newg'), ['newgroup']);
     expect(await tab('set settings/chan'), ['settings/chan_local']);
     expect(await tab('set settings/chan_local o'), ['off', 'on']);
     await a.type('cd global');
@@ -348,6 +347,51 @@ void main() {
     clock += 60000;
     await a.type('https://dead.example.com/x');
     expect(XprsPacket.parse(aired.last)!['m'], 'https://dead.example.com/x');
+  });
+
+  test('ls says of each thing what it is and what it says, one a line',
+      () async {
+    a.home.sh.color = true;
+    a._out.clear();
+    await a.home.sh.run('ls settings');
+    final raw = '${a._out}';
+    a.home.sh.color = false;
+    final lines = a.seen.split('\r\n');
+    expect(lines[0], matches(RegExp(r'^name +text +\(empty\)$')));
+    expect(lines[1], matches(RegExp(r'^about +text +\(empty\)$')));
+    expect(lines[2], matches(RegExp('^callsign +fixed +${anna.call}\$')));
+    expect(raw, contains('\x1b[1mname\x1b[0m'), reason: 'can be changed');
+    expect(raw, contains('\x1b[2mkey\x1b[0m'), reason: 'cannot');
+    expect(lines.join('\n'), contains('set name'));
+
+    a.home.sh.width = 40;
+    for (final l in (await a.type('ls settings')).split('\r\n')) {
+      expect(l.runes.length, lessThanOrEqualTo(40), reason: l);
+    }
+    a.home.sh.width = 80;
+    await a.type('cd chat');
+    a.home.sh.color = true;
+    a._out.clear();
+    await a.home.sh.run('ls');
+    final chat = '${a._out}';
+    a.home.sh.color = false;
+    expect(chat, contains("\x1b[1;34m'Global chat'/\x1b[0m"), reason: 'blue goes in');
+    expect(chat, contains('\x1b[1;32mnewgroup\x1b[0m'), reason: 'green does something');
+  });
+
+  test('a long private message goes whole, although it takes many packets',
+      () async {
+    await b.type('cd chat');
+    await a.type('cd chat');
+    await a.type('open ${ben.call}');
+    final words = [for (var i = 0; i < 55; i++) 'word$i'].join(' ');
+    final n = aired.length;
+    expect(await a.type(words), isNot(contains('Not sent')));
+    expect(aired.length - n, greaterThan(5));
+    await settle();
+    await b.type('cd ${anna.call}');
+    b.home.sh.width = 4000;
+    expect(await b.type('ls'), contains(words));
   });
 
   test('nothing a wapp puts in its message makes it somebody else speaking',
