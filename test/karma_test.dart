@@ -742,6 +742,10 @@ void main() {
         topic: 91, topicName: 'Bulletins and news');
     await until(() => carried.any((q) => q['m'] == 'first bulletin'), 'words in the old topic');
     expect(carried.lastWhere((q) => q['m'] == 'first bulletin')['d'], old);
+    // Every message carries the name its topic was made with: no rename
+    // (Embaixada's "News and happenings" went back to "Blog", 2026-12-22).
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(renamed(old, 'News_and_happenings'), isTrue, reason: 'the new name stays');
 
     // On Telegram, in her private chat: the topics from an account Telegram
     // says is in the group, one a line; General is the group itself.
