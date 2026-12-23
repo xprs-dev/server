@@ -345,6 +345,13 @@ void main() {
       expect(seen, isNot(contains('AAAAAA')));
     }
     clock += 60000;
+    // A correction carries words only (XPRS.md 7.8.1).
+    final at = (await a.tab('edit ')).options.last;
+    final before = asked.length;
+    await a.type('edit $at now https://example.com/b');
+    expect(XprsPacket.parse(aired.last)!['m'], 'now https://example.com/b');
+    expect(asked, hasLength(before));
+    clock += 60000;
     await a.type('https://dead.example.com/x');
     expect(XprsPacket.parse(aired.last)!['m'], 'https://dead.example.com/x');
   });
@@ -392,6 +399,26 @@ void main() {
     await b.type('cd ${anna.call}');
     b.home.sh.width = 4000;
     expect(await b.type('ls'), contains(words));
+  });
+
+  test('a link to one person arrives whole, with its summary', () async {
+    const url = 'https://en.wikipedia.org/wiki/Bulletin_board_system';
+    api.linkCard = (u) async => {
+          'ok': true,
+          'line': '> Bulletin board system - Wikipedia',
+          'file': 'file:${'A' * 43}.jpg',
+        };
+    await b.type('cd chat');
+    await a.type('cd chat');
+    await a.type('open ${ben.call}');
+    await a.type('see $url and tell me');
+    await settle();
+    b.seen;
+    b.home.sh.width = 400;
+    await b.type('cd ${anna.call}');
+    final got = await b.type('ls');
+    expect(got, contains('see $url and tell me'));
+    expect(got, contains('\u2502 Bulletin board system - Wikipedia'));
   });
 
   test('nothing a wapp puts in its message makes it somebody else speaking',
