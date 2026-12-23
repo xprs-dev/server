@@ -319,6 +319,37 @@ void main() {
     expect(await a.type('edit ${time(late_)} mine now'), contains('You said nothing'));
   });
 
+  test('a link is sent with the summary of its page and its picture', () async {
+    final asked = <String>[], kept = <String>[];
+    final pic = 'file:${'A' * 43}.jpg';
+    api
+      ..linkCard = (u) async {
+        asked.add(u);
+        return u.contains('dead')
+            ? {'ok': false, 'error': 'unreachable: no'}
+            : {'ok': true, 'title': 'A page', 'line': '> A page \u2014 what it is about', 'file': pic};
+      }
+      ..fileKept = kept.add;
+    await a.type('cd chat/global');
+    await b.type('cd chat/global');
+    b.seen;
+    final mine = await a.type('look at https://example.com/a, nice');
+    expect(asked, ['https://example.com/a']);
+    final p = XprsPacket.parse(aired.last)!;
+    expect(p['m'],
+        'look at https://example.com/a, nice\u2028\u2028> A page \u2014 what it is about');
+    expect(p['file'], pic.substring(5), reason: 'for the phones and the web page');
+    expect(kept, hasLength(1));
+    for (final seen in [mine, b.seen]) {
+      expect(seen, contains('\u2502 A page \u2014 what it is about'));
+      expect(seen, contains('[picture]'));
+      expect(seen, isNot(contains('AAAAAA')));
+    }
+    clock += 60000;
+    await a.type('https://dead.example.com/x');
+    expect(XprsPacket.parse(aired.last)!['m'], 'https://dead.example.com/x');
+  });
+
   test('nothing a wapp puts in its message makes it somebody else speaking',
       () async {
     for (final k in ['as', 'f', 'from', 'self', 'call', 'key']) {
