@@ -17,10 +17,12 @@ import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
 import 'package:reticulum/src/util/nostr_crypto.dart';
+import 'package:reticulum/reticulum.dart' show MediaArchive, MediaRef;
 import 'package:test/test.dart';
 import 'package:xprs_core/src/profile/storage_paths.dart' show wappPackageStorage;
 import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/log_service.dart';
+import 'package:xprs_core/src/services/media/media_fetch.dart';
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
@@ -65,6 +67,10 @@ class FakeTelegram {
   final Map<String, Map<String, Object?>> history = {};
   final List<String> forwards = [], deleted = [];
 
+  /// getCustomEmojiStickers: a custom emoji's id to its picture; and a
+  /// group chat's photo. Both come by getFile, as Telegram hands files.
+  final Map<String, Uint8List> emojis = {}, chatPhotos = {};
+
   /// sendMessage answers 502 this many times before taking messages again.
   int refuseSends = 0;
 
@@ -89,6 +95,31 @@ class FakeTelegram {
         final q = req.uri.queryParameters;
         memberAsks++;
         result = {'status': members['${q['chat_id']}/${q['user_id']}'] ?? 'left'};
+      } else if (path.contains('/file/bot')) {
+        final id = path.split('/').last;
+        req.response.add((emojis[id] ?? chatPhotos[id])!);
+        await req.response.close();
+        return;
+      } else if (path.endsWith('/getCustomEmojiStickers')) {
+        final ids = jsonDecode(req.uri.queryParameters['custom_emoji_ids']!) as List;
+        result = [
+          for (final id in ids)
+            if (emojis.containsKey(id))
+              {
+                'is_animated': true,
+                'is_video': false,
+                'file_id': 'moving-$id',
+                'thumbnail': {'file_id': id, 'width': 100, 'height': 100},
+              },
+        ];
+      } else if (path.endsWith('/getFile')) {
+        result = {'file_path': 'pics/${req.uri.queryParameters['file_id']}'};
+      } else if (path.endsWith('/getChat')) {
+        final id = req.uri.queryParameters['chat_id']!;
+        result = {
+          'id': int.parse(id),
+          if (chatPhotos.containsKey(id)) 'photo': {'small_file_id': id, 'big_file_id': 'big'},
+        };
       } else if (path.endsWith('/forwardMessage')) {
         final q = req.uri.queryParameters;
         final m = history['${q['from_chat_id']}/${q['message_id']}'];
@@ -241,7 +272,8 @@ class FakeTelegram {
       });
 
   /// Topic [thread] of group chat [chat] renamed [name] there.
-  void topicEdited(int chat, String title, int thread, String name) => _push({
+  void topicEdited(int chat, String title, int thread, String name,
+          {String? emoji}) => _push({
         'message': {
           'message_id': _next,
           'from': {'id': 7, 'is_bot': false, 'first_name': 'Admin'},
@@ -249,7 +281,7 @@ class FakeTelegram {
           'date': 1797666601,
           'message_thread_id': thread,
           'is_topic_message': true,
-          'forum_topic_edited': {'name': name},
+          'forum_topic_edited': {'name': name, 'icon_custom_emoji_id': ?emoji},
         },
       });
 
@@ -280,7 +312,7 @@ class FakeTelegram {
         else if (topic != null)
           'reply_to_message': {
             'message_id': topic,
-            'forum_topic_created': {'name': topicName},
+            'forum_topic_created': {'name': topicName, 'icon_color': 7322096},
           },
       },
     });
@@ -483,6 +515,16 @@ void main() {
         HEX.decode(NostrCrypto.derivePublicKey(me.privateKeyHex)));
     XprsBotArchive.root = () => wappPackageStorage(root.path);
     XprsGroups.instance.clear();
+    // The pictures of her groups are kept here like any shared file.
+    final media = MediaArchive.forDirectory(root.path);
+    MediaFetch.instance.archive = () => media;
+    addTearDown(() {
+      MediaFetch.instance.archive = null;
+      media.close();
+    });
+    Uint8List image(int n) => Uint8List.fromList(
+        [...'RIFF'.codeUnits, 0, 0, 0, 0, ...'WEBP'.codeUnits, for (var i = 0; i < 3000; i++) (i * n) & 0xff]);
+    final webp = image(3), webp2 = image(5);
     // What she carries is kept here (12): a reply names the copy held.
     XprsArchive.instance.init('${root.path}/archive.zx');
     addTearDown(XprsArchive.instance.close);
@@ -687,15 +729,36 @@ void main() {
     bool renamed(String g, String nick) => XprsProfiles.instance.nickFor(g) == nick;
     await until(() => renamed(logistics, 'Logística_e_viagens'), 'renamed as on Telegram');
 
+    // Its folder wears what Telegram draws: a disc with its letter, then
+    // the custom emoji somebody chose, and the group its photo.
+    MediaRef? pic(String g) => XprsProfiles.instance.pictureFor(g);
+    await until(() => pic(logistics)?.ext == 'png', 'the drawn icon');
+    final drawn = pic(logistics)!.sha256;
+    tg.emojis['5312536423851630001'] = webp;
+    tg.topicEdited(chat, 'Bridge test', 88, 'Logística e viagens',
+        emoji: '5312536423851630001');
+    await until(() => pic(logistics)?.ext == 'webp', 'the emoji of the topic');
+    expect(media.get(pic(logistics)!.sha256), webp);
+    expect(pic(logistics)!.sha256, isNot(drawn));
+    expect(renamed(logistics, 'Logística_e_viagens'), isTrue,
+        reason: 'the name is whole beside the picture');
+    // A message in it carries the icon it was made with: nothing changes.
+    tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'vans are ready',
+        topic: 88, topicName: 'Logistics');
+    await until(() => carried.any((q) => q['m'] == 'vans are ready'), 'words there');
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(pic(logistics)?.ext, 'webp');
+
     // The topics that were there before her: Telegram lists them to a
     // person, never to a bot, so the app of somebody in the group says each
     // one (cmd:ztopic). Anybody may command her now; she checks.
     await bots.update(karma.callsign, allow: 'all');
     var later = 0;
-    Future<XprsPacket> ztopic(String arg, String name, {bool signed = true}) async {
+    Future<XprsPacket> ztopic(String arg, String name,
+        {bool signed = true, String? icon}) async {
       final p = XprsPacket.parse('t:command f:X1ANA0 d:${karma.callsign} '
           'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch + 1000 * later++)} '
-          'cmd:ztopic arg:$arg m:$name')!;
+          'cmd:ztopic arg:$arg ${icon == null ? '' : 'zicon:$icon '}m:$name')!;
       final before = aired.length;
       bots.offer(signed ? xprsSign(p, myKey) : p, bearer: 'lan');
       await until(() => aired.skip(before).any((q) => q.type == 'result'), 'the answer to $arg');
@@ -737,6 +800,12 @@ void main() {
     expect((await ztopic('TG6022650135H91', 'News and happenings'))['code'], '200');
     await until(() => renamed(old, 'News_and_happenings'),
         'renamed by a member who sees the new name');
+    // Its icon, said by the app of the same member, who sees it now.
+    tg.emojis['5312536423851630002'] = webp2;
+    expect((await ztopic('TG6022650135H91', 'News and happenings',
+        icon: '7322096,5312536423851630002'))['code'], '200');
+    await until(() => pic(old)?.ext == 'webp', 'the icon a member said');
+    expect(media.get(pic(old)!.sha256), webp2);
     // Words written in that topic later go into the same folder.
     tg.writeIn(chat, 'Bridge test', 512345678, 'Ana Silva', 'first bulletin',
         topic: 91, topicName: 'Bulletins and news');
