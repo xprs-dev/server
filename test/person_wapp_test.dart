@@ -109,7 +109,8 @@ void main() {
         mayAir: (_) => true,
         selfCallsign: () => 'X3TEST',
         keyOf: (c) => XprsArchive.instance.keyResolver!(c),
-        appPath: () => null);
+        appPath: () => null,
+        now: () => DateTime.fromMillisecondsSinceEpoch(clock));
     a = Desk(anna, api, nowMs: () => clock);
     b = Desk(ben, api, nowMs: () => clock);
   });
@@ -136,7 +137,7 @@ void main() {
     expect(a.home.sh.path, '/chat/Global chat');
     await b.type('cd chat/global');
     b.seen;
-    final said = await a.type("say it is 5 o'clock, \"isn't\" it?");
+    final said = await a.type("it is 5 o'clock, \"isn't\" it?");
     expect(said, contains("it is 5 o'clock, \"isn't\" it?"));
     final p = XprsPacket.parse(aired.last)!;
     expect(p['f'], anna.call);
@@ -149,7 +150,7 @@ void main() {
     expect(live, contains('$at  ${anna.call}'));
     expect(await b.type('reply $at yes'), contains('to ${anna.call} $at: yes'));
     expect(a.seen, contains('yes'));
-    expect(await b.type('read'), allOf(contains("o'clock"), contains('yes')));
+    expect(await b.type('ls'), allOf(contains("o'clock"), contains('yes')));
     b.seen;
     final his = (await a.tab('like ')).options.last;
     await a.type('like $his');
@@ -158,16 +159,16 @@ void main() {
 
   test('one message a minute, kept over a new login', () async {
     await a.type('cd chat/global');
-    await a.type('say one');
+    await a.type('one');
     final n = aired.length;
-    expect(await a.type('say two'), contains('One message a minute'));
+    expect(await a.type('two'), contains('One message a minute'));
     a.home.close();
     a = Desk(anna, api, nowMs: () => clock);
     await a.type('cd chat/global');
-    expect(await a.type('say two'), contains('One message a minute'));
+    expect(await a.type('two'), contains('One message a minute'));
     expect(aired, hasLength(n));
     clock += 60000;
-    await a.type('say two');
+    await a.type('two');
     expect(aired, hasLength(n + 1));
   });
 
@@ -180,14 +181,14 @@ void main() {
     await a.type('cd chat');
     await a.type('open ${ben.call}');
     expect(a.home.sh.path, '/chat/${ben.call}');
-    expect(await a.type('say for your eyes'), contains('for your eyes'));
+    expect(await a.type('for your eyes'), contains('for your eyes'));
     final p = XprsPacket.parse(aired.last)!;
     expect(p.has('x'), isTrue);
     expect(aired.last, isNot(contains('eyes')));
     await settle();
     expect(b.seen, contains('wrote to you'));
     await b.type('cd ${anna.call}');
-    expect(await b.type('read'), contains('for your eyes'));
+    expect(await b.type('ls'), contains('for your eyes'));
     expect(e.seen, isNot(contains(anna.call)));
     expect(jsonEncode(e.me.history('{"limit":200}')), isNot(contains(ben.call)));
 
@@ -195,16 +196,57 @@ void main() {
     b.home.close();
     b = Desk(ben, api);
     await b.type('cd chat/${anna.call}');
-    expect(await b.type('read'), contains('for your eyes'));
+    expect(await b.type('ls'), contains('for your eyes'));
   });
 
-  test('writing line after line; words held back stay on the line', () async {
+  test('in a room a line is said, unless it has the shape of a command',
+      () async {
+    await a.type('cd chat/global');
+    await b.type('cd chat/global');
+    Future<String?> said(String line) async {
+      clock += 60000;
+      final n = aired.length;
+      await a.type(line);
+      return aired.length == n ? null : XprsPacket.parse(aired.last)!['m'];
+    }
+
+    expect(a.home.sh.prompt(), 'Global chat> ');
+    for (final w in [
+      'hello there', 'like that idea', 'reply when you can', 'cd is an old thing', //
+      'who is there?', 'open the door', 'exit the building', 'say it again',
+    ]) {
+      expect(await said(w), w);
+    }
+    expect(await said('//etc is a folder'), '/etc is a folder');
+    for (final c in ['ls', 'ls -5', 'ls -l', 'like', 'help', '/who', '/find anna', '/nonsense', 'like 00:00:00']) {
+      expect(await said(c), isNull, reason: c);
+    }
+    expect(await a.type('/nonsense'), contains('no such command'));
+    expect(await a.type('cd ..'), isEmpty);
+    expect(a.home.sh.path, '/chat');
+    expect(await said('hello'), isNull, reason: 'outside a room nothing is said');
+  });
+
+  test('ls lists what was said: how many, which, with the day', () async {
+    await a.type('cd chat/global');
+    for (var i = 1; i <= 5; i++) {
+      await a.type('line number $i');
+      clock += 60000;
+    }
+    final all = await a.type('ls');
+    expect('line number'.allMatches(all).length, 5);
+    final two = await a.type('ls -2');
+    expect(two, allOf(contains('number 5'), contains('number 4'), isNot(contains('number 3'))));
+    expect(await a.type('ls *BER?3*'), allOf(contains('number 3'), isNot(contains('number 4'))));
+    expect(await a.type('ls -l'), matches(RegExp(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ')));
+  });
+
+  test('words held back stay on the line; what others say appears meanwhile',
+      () async {
     await a.type('cd chat/global');
     await b.type('cd chat/global');
     a.seen;
     void keys(String k) => a.home.sh.line.feed(Uint8List.fromList(utf8.encode(k)));
-    keys('say\r');
-    await settle();
     keys('first\r');
     await settle();
     keys('second\r');
@@ -212,15 +254,14 @@ void main() {
     expect(b.seen, allOf(contains('first'), isNot(contains('second'))));
     expect(a.seen, contains('One message a minute'));
     expect(a.home.sh.line.line, 'second');
+    await b.type('while you wait');
+    expect(a.seen, contains('while you wait'));
+    expect(a.home.sh.line.line, 'second');
     clock += 60000;
     keys('\r');
     await settle();
     expect(b.seen, contains('second'));
-    keys('\r');
-    await settle();
-    keys('pwd\r');
-    await settle();
-    expect(a.seen, contains('/chat/Global chat'));
+    expect(a.home.sh.line.line, '');
   });
 
   test('Tab knows the rooms, the actions and the options of a wapp', () async {
@@ -233,7 +274,11 @@ void main() {
     expect(await tab('do newg'), ['newgroup']);
     expect(await tab('set settings/chan'), ['settings/chan_local']);
     expect(await tab('set settings/chan_local o'), ['off', 'on']);
-    expect(await tab('sa'), ['say']);
+    await a.type('cd global');
+    expect(await tab('li'), ['like']);
+    expect(await tab('/op'), ['/open']);
+    expect(await tab('/open #gl'), ['#GLOBAL']);
+    expect((await a.home.sh.completeAt('hello wor', 9))?.options ?? [], isEmpty);
   });
 
   test('a message is named by its time: today, another day, and two in one '
@@ -269,7 +314,7 @@ void main() {
     expect(p['m'], 'I saw it');
     expect(p['r'], hasLength(6));
     expect(await a.type('like 00:00'), anyOf(contains('Nobody said'), contains('Several')));
-    expect(await a.type('like it'), contains('Name it by its time'));
+    expect(await a.type('like'), contains('Name it by its time'));
     clock += 60000;
     expect(await a.type('edit ${time(late_)} mine now'), contains('You said nothing'));
   });
