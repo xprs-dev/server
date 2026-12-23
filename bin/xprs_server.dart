@@ -19,6 +19,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:reticulum/reticulum.dart' show NostrCrypto;
+import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/bridges/terminal/xprs_terminal.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/names/desec_dns_io.dart';
@@ -553,6 +554,16 @@ Future<void> _run(
   await reach?.stop();
   await email?.stop();
   await web.stop();
+  // The archive writes behind, up to 20 s: what was heard since goes to disk
+  // now. Never done before 2026-12-23, so a restart lost the last seconds of
+  // everything, an e-mail its sender had been told was taken among them.
+  final archive = XprsArchive.instance;
+  final before = archive.admitted;
+  await archive
+      .flushNow()
+      .timeout(const Duration(seconds: 15), onTimeout: () {});
+  LogService.instance.add(
+      'server: archive written (${archive.admitted - before} packet(s))');
   await station.stop();
   await log?.close();
   exit(restarting ? 75 : 0);
