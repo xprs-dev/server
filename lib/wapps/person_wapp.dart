@@ -22,6 +22,7 @@ import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/i18n/i18n_context.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
+import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_rank_rows.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_index.dart' show xprsIsOpenGroupName;
 import 'package:xprs_core/src/services/xprs/xprs_groups.dart';
@@ -127,14 +128,35 @@ class ServerWapps {
         LogService.instance.add('terminal: ${e.key} is no wapp: $err');
       }
     }
+    final names = <String>{};
     return [
-      for (final n in _known.keys.toList()..sort())
-        TextWappOffer(n, _known[n]!.info, () => PersonWapp.open(n, who), commands: {
-          for (final c in _package(n).commands)
-            if (c.getBool('words') != true && c.getBool('room') != true)
-              c.name ?? '': _package(n).words.resolve(c.getString('tip') ?? '')
-        }),
+      for (final n in _known.keys.toList()..sort()) _offer(n, who, names),
     ];
+  }
+
+  TextWappOffer _offer(String file, XprsPerson who, Set<String> taken) {
+    final p = _package(file);
+    String say(GeoUiBlock c, String key) => p.words.resolve(c.getString(key) ?? '');
+    // A folder is called what the wapp is called: Status, whatever its file.
+    var name = p.title.isEmpty ? file : p.title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-');
+    if (!taken.add(name)) taken.add(name = file); // two of one name
+    final enter = p.words.resolve('@cli.enter');
+    return TextWappOffer(name, _known[file]!.info, () => PersonWapp.open(file, who, as: name),
+        enter: enter == '@cli.enter' ? '' : enter,
+        forms: {
+          for (final c in p.commands)
+            if (c.getBool('room') != true)
+              if (c.getString('form') case final f?) c.name ?? '': RegExp(f)
+        },
+        commands: {
+          for (final c in p.commands)
+            if (c.getBool('words') != true && c.getBool('room') != true)
+              c.name ?? '': say(c, 'tip')
+        },
+        start: {
+          for (final c in p.commands)
+            if (c.getString('start') != null) c.getString('start_as') ?? c.name ?? '': say(c, 'start')
+        });
   }
 
   _Package _package(String name) {
@@ -178,13 +200,15 @@ class PersonWapp implements TextWapp {
   late final ModuleLink _link;
   bool _closed = false;
 
-  static Future<PersonWapp> open(String name, XprsPerson who) async {
+  /// The wapp in the package [file], in a folder called [as].
+  static Future<PersonWapp> open(String file, XprsPerson who, {String? as}) async {
+    final name = as ?? file;
     if (open_ >= maxOpen) {
       throw StateError('Too many people are using $name right now. Please try again later.');
     }
     open_++;
     try {
-      final w = PersonWapp._(name, who, ServerWapps.instance._package(name));
+      final w = PersonWapp._(name, who, ServerWapps.instance._package(file));
       await w._start();
       return w;
     } catch (_) {
@@ -194,6 +218,9 @@ class PersonWapp implements TextWapp {
   }
 
   Future<void> _start() async {
+    // What was heard in the last seconds waits to be written, and they are about
+    // to read.
+    await XprsArchive.instance.flushNow();
     _link = ModuleLink(await _process(name), 'terminal $name',
         onCall: _answer, onOut: _out, lost: _lost);
     try {
@@ -202,9 +229,9 @@ class PersonWapp implements TextWapp {
       // The core's own news (a group changed, a name was found): nobody's
       // words. What people say comes from XprsPerson.
       WappEventBroker.instance.registerEngine(_id, onEvent: _coreNews);
-      who.onEvent = (topic, row) => _link.event(topic, jsonEncode(row));
+      who.listen(this, _topics, (topic, row) => _link.event(topic, jsonEncode(row)));
       await _link.send(const {'type': 'ready'});
-      await who.readMail(while_: () => !_closed);
+      if (_topics.contains('xprs.message')) await who.readMail(while_: () => !_closed);
       await _link.settled(); // their mail is in it before they look
     } catch (_) {
       _leave();
@@ -219,7 +246,7 @@ class PersonWapp implements TextWapp {
   }
 
   void _leave() {
-    who.onEvent = null;
+    who.unlisten(this);
     WappEventBroker.instance.unregisterEngine(_id);
     final p = _link.process;
     _link.close();
@@ -288,6 +315,12 @@ class PersonWapp implements TextWapp {
   Future<void> send(Map<String, Object?> msg,
       {void Function(Map<String, dynamic> msg)? onMessage}) async {
     if (_closed) return;
+    // A command that reads what is kept (`"reads": true`): what was heard a
+    // moment ago is written first, or a search misses the newest.
+    if (msg['command'] == 'cli.run' &&
+        commands.any((c) => c.name == msg['cli'] && c.getBool('reads') == true)) {
+      await XprsArchive.instance.flushNow();
+    }
     try {
       await _link.send(msg,
           most: ModuleProcess.typedPatience,
@@ -313,6 +346,10 @@ class PersonWapp implements TextWapp {
   // ---- its host calls ----
 
   static const _news = {'core.groups', 'core.names', 'core.moderation'};
+
+  /// What people say comes through [XprsPerson], which knows what is theirs.
+  static const _words = {'xprs.message', 'xprs.reaction', 'xprs.status'};
+  final Set<String> _topics = {};
 
   static const Map<String, Shape> _calls = {
     'event_subscribe': 's>i', 'event_unsubscribe': 's>i',
@@ -355,6 +392,7 @@ class PersonWapp implements TextWapp {
     Answer json(Object? v) => Answer.text(jsonEncode(v));
     switch (call) {
       case 'event_subscribe':
+        if (_words.contains(a[0])) _topics.add('${a[0]}');
         return Answer(
             _news.contains(a[0]) ? WappEventBroker.instance.subscribe(_id, '${a[0]}') : 0);
       case 'event_unsubscribe':

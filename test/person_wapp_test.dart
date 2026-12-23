@@ -19,6 +19,7 @@ import 'package:xprs_core/src/services/terminal/xprs_home.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_index.dart';
+import 'package:xprs_core/src/services/xprs/xprs_id.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_server/wapps/embedded_wapps.dart';
@@ -119,7 +120,8 @@ void main() {
           aired.add(w);
           whileSaid?.call();
           final p = XprsPacket.parse(w)!;
-          XprsArchive.instance.admit(p, bearer: 'internet');
+          // A public archive, as the receive door files it (XprsIngest).
+          XprsArchive.instance.admit(p, bearer: 'internet', tier: Tier.stranger);
           XprsPersons.instance.offer(p, bearer: 'internet');
         },
         mayAir: (_) => true,
@@ -138,12 +140,14 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  test('the module is the one the app ships, byte for byte', () {
-    final app = File('../app/assets/wapps/chat.wapp');
-    if (!app.existsSync()) return markTestSkipped('no app beside the server');
-    List<int> wasm(List<int> zip) =>
-        ZipDecoder().decodeBytes(zip).findFile('app.wasm')!.content as List<int>;
-    expect(wasm(embeddedWapp('chat')!), wasm(app.readAsBytesSync()));
+  test('the modules are the ones the app ships, byte for byte', () {
+    for (final n in ['chat', 'social']) {
+      final app = File('../app/assets/wapps/$n.wapp');
+      if (!app.existsSync()) return markTestSkipped('no app beside the server');
+      List<int> wasm(List<int> zip) =>
+          ZipDecoder().decodeBytes(zip).findFile('app.wasm')!.content as List<int>;
+      expect(wasm(embeddedWapp(n)!), wasm(app.readAsBytesSync()), reason: n);
+    }
   });
 
   test('its rooms are folders; one says something, the other sees it at once '
@@ -323,6 +327,90 @@ void main() {
     }
     expect(b.home.sh.path, '/chat/#PORTUGAL');
     expect(await b.type('ls'), contains('hello group'));
+  });
+
+  test('Status: post, read, reply, like, correct and take back, as in the '
+      'chat', () async {
+    expect(await a.type('ls'), contains('status/'));
+    // From the first folder, and signed by the person, not by the station.
+    await a.type('post Good morning from the hill');
+    final p = XprsPacket.parse(aired.last)!;
+    expect([p.type, p['f'], p['m']], ['status', anna.call, 'Good morning from the hill']);
+    expect(xprsVerify(p, anna.pub), XprsSigState.verified);
+    expect(p.has('d'), isFalse);
+
+    // Ben goes in and reads it. Nothing is published by just writing.
+    expect(await b.type('cd status'), contains('Good morning from the hill'));
+    expect(b.home.sh.path, '/status');
+    expect(b.home.sh.talk, isNull);
+    final n = aired.length;
+    expect(await b.type('good morning everybody'), contains('Unknown command'));
+    expect(aired, hasLength(n));
+    await a.type('cd status');
+    clock += 60000;
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(await b.type('post the hill is in the fog'), contains('the hill is in the fog'));
+    expect(XprsPacket.parse(aired.last)!.type, 'status');
+    expect(a.seen, contains('the hill is in the fog'));
+
+    // By its time, with Tab.
+    final at = RegExp(r'(\d\d:\d\d:\d\d)  \S+: Good morning').firstMatch(await b.type('ls'))![1]!;
+    expect((await b.tab('like ')).options.join(' '), contains(at));
+    a.seen;
+    await b.type('like $at');
+    expect(a.seen, contains('likes'));
+    clock += 60000;
+    // One author, one second, one post (XPRS.md 7.6).
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(await b.type('reply $at good morning to you'),
+        allOf(contains('good morning to you'), contains('to ${anna.call}')));
+    expect(XprsPacket.parse(aired.last)!['r'], xprsIdentifier(p));
+    expect(a.seen, contains('good morning to you'));
+    final thread = await a.type('show $at');
+    expect(thread, allOf(contains('from the hill'), contains('good morning to you'), isNot(contains('fog'))));
+
+    // Her own: corrected, then taken back. Never somebody else's.
+    clock += 60000;
+    expect(await b.type('edit $at nonsense'), contains('no post at that time'));
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(await a.type('edit $at Good evening from the hill'), contains('Good evening'));
+    expect(b.seen, contains('Good evening from the hill (edited)'));
+    a.home.sh.line.feed(Uint8List.fromList(utf8.encode('delete $at\r')));
+    await settle();
+    a.home.sh.line.feed(Uint8List.fromList(utf8.encode('y\r')));
+    await settle();
+    expect(b.seen, contains('was removed'));
+    expect(await b.type('ls'), isNot(contains('from the hill')));
+
+    // Found by a word, from its folder; and still there after a new login.
+    expect(await b.type('find fog'), contains('the hill is in the fog'));
+    expect(await b.type('find zeppelin'), contains('Nothing was found'));
+    b.home.close();
+    b = Desk(ben, api, nowMs: () => clock);
+    expect(await b.type('cd status'), contains('the hill is in the fog'));
+    expect(await b.type('cd ..'), isNot(contains('error')));
+    expect(b.home.sh.path, '/');
+  });
+
+  test('Chat and Status open together: each hears its own', () async {
+    await a.type('cd status');
+    await a.type('cd /chat/global');
+    await b.type('cd chat/global');
+    a.seen;
+    await b.type('hello chat');
+    expect(a.seen, contains('hello chat'));
+    clock += 60000;
+    await b.type('cd /status');
+    await b.type('post hello feed');
+    expect(a.seen, isNot(contains('hello feed')), reason: 'she is in the chat');
+    expect(await a.type('cd /status'), allOf(contains('hello feed'), isNot(contains('hello chat'))));
+    clock += 60000;
+    // From here as from anywhere, for her alone.
+    await b.type('msg ${anna.call} for you alone');
+    expect(XprsPacket.parse(aired.last)!['d'], anna.call);
+    expect(b.home.sh.path, '/chat/${anna.call}');
+    await settle();
+    expect(a.seen, contains('wrote to you'), reason: 'told in Status as well');
   });
 
   test('told of a private message with nothing open; commands and Tab from the '
@@ -528,7 +616,7 @@ void main() {
     final p = XprsPacket.parse(aired.last)!;
     expect(p['m'], 'I saw it');
     expect(p['r'], hasLength(6));
-    expect(await a.type('like 00:00'), anyOf(contains('Nobody wrote'), contains('Several')));
+    expect(await a.type('like 00:00'), anyOf(contains('Nobody wrote'), contains('More than one')));
     expect(await a.type('like'), contains('Type its time'));
     clock += 60000;
     expect(await a.type('edit ${time(late_)} mine now'), contains('You wrote nothing'));
@@ -686,8 +774,8 @@ void main() {
     ServerWapps.instance.folder = d;
     final f = File('${d.path}/second-1.0.0.wapp')..writeAsBytesSync(embeddedWapp('chat')!);
     File('${d.path}/broken.wapp').writeAsStringSync('nothing');
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'second']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'second', 'status']);
     f.deleteSync();
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'status']);
   });
 }
