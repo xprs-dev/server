@@ -42,6 +42,9 @@ import 'package:xprs_core/src/services/station/email/email_listener_io.dart';
 import 'package:xprs_core/src/services/station/email/email_outbound_io.dart'
     show EmailRelay;
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
+import 'package:xprs_server/wapps/module_child.dart';
+import 'package:xprs_server/watch/incidents.dart';
+import 'package:xprs_server/watch/standstill.dart';
 import 'package:xprs_server/wapps/person_wapp.dart';
 import 'package:xprs_server/bots/bot_cli.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
@@ -75,6 +78,8 @@ bool _up = false;
 const _childMark = 'XPRS_SERVER_CHILD';
 
 Future<void> main(List<String> argv) async {
+  // One of the processes its modules run in (lib/wapps/module_child.dart).
+  if (argv.length == 1 && argv.first == 'module-host') return moduleChildMain();
   // Names whatever holds this isolate for a quarter of a second
   // (performance.md 8.29); the line goes to the journal with the rest.
   final watch = StallWatch(
@@ -351,7 +356,15 @@ Future<void> _run(
       meshtasticMqtt: config.meshtasticMqtt,
     ),
   );
+  // What went wrong before, said at every start: somebody reads this log when
+  // something is odd, and the last run may not have been able to say it.
+  Incidents.init(config.dataDir ?? home);
+  for (final i in Incidents.last(5)) {
+    LogService.instance.add('incident before: ${i['t']} ${i['what']}; ${i['action']}'
+        '${i['doing'] == null ? '' : ' (doing: ${i['doing']})'}');
+  }
   await station.start();
+  await Standstill.start();
 
   final api = station.webChatApi();
   // The visitor API over Reticulum links, as a phone answers it

@@ -21,8 +21,13 @@ import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/xprs/xprs_vocab.dart';
 import 'package:reticulum/src/util/nostr_crypto.dart';
 import 'package:xprs_server/bots/bot_host.dart';
+import 'package:xprs_server/wapps/module_process.dart';
+import 'package:xprs_server/watch/incidents.dart';
+
+import 'support/module_host.dart';
 
 void main() {
+  setUpAll(useModuleHost);
   final module = File('test/bots/echo.wasm');
   final ready = Platform.environment['WASM_RUN_DART_DYNAMIC_LIBRARY'] != null &&
       module.existsSync();
@@ -80,6 +85,27 @@ void main() {
     expect(said['m'], 'You said: hello server');
     expect(said['f'], bot.callsign);
     expect(said['d'], 'X1OWNR');
+
+    // Its process dies: noted, started again, and it answers as before.
+    Incidents.init(root.path);
+    final was = ModuleProcess.all.single.pid;
+    Process.killPid(was, ProcessSignal.sigkill);
+    for (var i = 0; i < 200 && Incidents.last().isEmpty; i++) {
+      await settle(1);
+    }
+    expect(ServerBots.instance.running, isEmpty);
+    expect(Incidents.last().single['what'], contains('bot ${bot.callsign}'));
+    for (var i = 0; i < 400 && ServerBots.instance.running.isEmpty; i++) {
+      await settle(1);
+    }
+    expect(ModuleProcess.all.single.pid, isNot(was));
+    await settle(30);
+    aired.clear();
+    bots.offer(
+        from('t:message f:X1OWNR d:${bot.callsign} ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch + 2000)} m:are you back'),
+        bearer: 'lan');
+    await settle(20);
+    expect(aired.lastWhere((p) => p.type == 'message')['m'], 'You said: are you back');
 
     // A bot run by another host (the Bots wapp on a phone) is not run here.
     final other = (await bots.create(nick: 'Phone', runner: 'bots'))!;

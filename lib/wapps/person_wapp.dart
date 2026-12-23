@@ -18,11 +18,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:wasm_run/wasm_run.dart';
 import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/i18n/i18n_context.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
+import 'package:xprs_core/src/services/xprs/xprs_group_rank_rows.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_index.dart' show xprsIsOpenGroupName;
 import 'package:xprs_core/src/services/xprs/xprs_groups.dart';
 import 'package:xprs_core/src/services/xprs/xprs_monitor.dart';
@@ -30,23 +30,23 @@ import 'package:xprs_core/src/services/xprs/xprs_names.dart';
 import 'package:xprs_core/src/services/xprs/xprs_open_group_mods.dart';
 import 'package:xprs_core/src/services/xprs/xprs_presence.dart' show xprsAddressKind;
 import 'package:xprs_core/src/services/xprs/xprs_wapp_answers.dart';
-import 'package:xprs_core/src/storage/store_db.dart';
 import 'package:xprs_core/src/services/wapps/geoui/geoui_ast.dart';
 import 'package:xprs_core/src/services/wapps/geoui/geoui_parser.dart';
 import 'package:xprs_core/src/services/wapps/text/text_wapp.dart';
 
 import 'embedded_wapps.dart';
-import 'wasm_host.dart';
+import 'module_process.dart';
+import 'module_wire.dart';
 
-/// A packaged wapp, unpacked and compiled once for everybody who uses it.
+/// A packaged wapp, unpacked once for everybody who uses it.
 class _Package {
-  _Package(this.module, this.screens, this.commands, this.words, this.title);
-  final WasmModule module;
+  _Package(this.wasm, this.screens, this.commands, this.words, this.title);
+  final Uint8List wasm;
   final List<GeoUiBlock> screens, commands;
   final I18nContext words;
   final String title;
 
-  static Future<_Package> read(Archive zip) async {
+  static _Package read(Archive zip) {
     final screens = <GeoUiBlock>[], commands = <GeoUiBlock>[];
     void collect(GeoUiBlock b) {
       if (b.keyword == 'screen') screens.add(b);
@@ -60,7 +60,7 @@ class _Package {
       }
     }
     return _Package(
-        await WasmHost.compile(_file(zip, 'app.wasm')!),
+        _file(zip, 'app.wasm')!,
         screens,
         commands,
         I18nContext(locale: 'en', primary: const {}, fallback: {
@@ -92,10 +92,10 @@ class ServerWapps {
 
   Directory? folder;
 
-  // name -> what it was read from, its line in `ls`, and the wapp, compiled
+  // name -> what it was read from, its line in `ls`, and the wapp, unpacked
   // the first time somebody goes in.
   final Map<String, ({String stamp, String info, Archive zip})> _known = {};
-  final Map<String, (String, Future<_Package>)> _built = {};
+  final Map<String, (String, _Package)> _built = {};
 
   /// A wapp is named by its file: `chat.wapp`, `chat-0.10.88.wapp`.
   static final RegExp _file = RegExp(r'^([a-z0-9][a-z0-9_]*)(-[0-9.]+)?\.wapp$');
@@ -129,52 +129,63 @@ class ServerWapps {
     }
     return [
       for (final n in _known.keys.toList()..sort())
-        TextWappOffer(n, _known[n]!.info, () => PersonWapp.open(n, who)),
+        TextWappOffer(n, _known[n]!.info, () => PersonWapp.open(n, who), commands: {
+          for (final c in _package(n).commands)
+            if (c.getBool('words') != true && c.getBool('room') != true)
+              c.name ?? '': _package(n).words.resolve(c.getString('tip') ?? '')
+        }),
     ];
   }
 
-  Future<_Package> _package(String name) {
+  _Package _package(String name) {
     final k = _known[name];
     if (k == null) throw StateError('$name is not here any more');
     return (_built[name] ??= (k.stamp, _Package.read(k.zip))).$2;
   }
 }
 
-class PersonWapp extends WasmHost implements TextWapp {
+/// A wapp somebody logged in on this server is using: its module in a process
+/// apart (module_process.dart), what it asks answered here as that person.
+class PersonWapp implements TextWapp {
   PersonWapp._(this.name, this.who, this._pkg) : _id = 'person-${_next++}';
 
   static int _next = 1;
 
-  /// How many are open at once on this server: each has the memory of its
-  /// module and its rooms.
+  /// People at once: each has the wapp for themselves.
   static const int maxOpen = 40;
   static int open_ = 0;
+
+  /// Processes at once. The first people have one each, so what goes wrong for
+  /// one is nobody else's; beyond that they share, the emptiest first.
+  static const int maxProcesses = 3;
+  static final Set<ModuleProcess> _pool = {};
+
+  static Future<ModuleProcess> _process(String name) async {
+    _pool.removeWhere((p) => !p.alive);
+    if (_pool.length < maxProcesses) {
+      final p = await ModuleProcess.start('terminal $name');
+      _pool.add(p);
+      return p;
+    }
+    return _pool.reduce((a, b) => a.links <= b.links ? a : b);
+  }
 
   @override
   final String name;
   final XprsPerson who;
   final _Package _pkg;
   final String _id;
+  late final ModuleLink _link;
+  bool _closed = false;
 
   static Future<PersonWapp> open(String name, XprsPerson who) async {
     if (open_ >= maxOpen) {
-      throw StateError('too many people are using $name here now, try again in a while');
+      throw StateError('Too many people are using $name right now. Please try again later.');
     }
     open_++;
     try {
-      final w = PersonWapp._(name, who, await ServerWapps.instance._package(name));
-      await w.loadModule(w._pkg.module);
-      // The core's own news (a group changed, a name was found): nobody's
-      // words. What people say comes from XprsPerson.
-      WappEventBroker.instance.registerEngine(w._id, onEvent: w._coreNews);
-      who.onEvent = (topic, row) {
-        if (w.disposed) return;
-        w._event(topic, jsonEncode(row));
-        w.wake();
-      };
-      w.run('module_init');
-      w.send(const {'type': 'ready'});
-      await who.readMail(while_: () => !w.disposed);
+      final w = PersonWapp._(name, who, ServerWapps.instance._package(name));
+      await w._start();
       return w;
     } catch (_) {
       open_--;
@@ -182,24 +193,53 @@ class PersonWapp extends WasmHost implements TextWapp {
     }
   }
 
-  @override
-  void close() {
-    if (disposed) return;
-    who.onEvent = null;
-    run('module_destroy');
-    dispose();
-    open_--;
-    WappEventBroker.instance.unregisterEngine(_id);
-    for (final db in _dbs.values.toSet()) {
-      db.dispose();
+  Future<void> _start() async {
+    _link = ModuleLink(await _process(name), 'terminal $name',
+        onCall: _answer, onOut: _out, lost: _lost);
+    try {
+      await _link.open(_pkg.wasm,
+          calls: _calls, fixed: _fixed, words: _pkg.words.fallback, ownDb: true);
+      // The core's own news (a group changed, a name was found): nobody's
+      // words. What people say comes from XprsPerson.
+      WappEventBroker.instance.registerEngine(_id, onEvent: _coreNews);
+      who.onEvent = (topic, row) => _link.event(topic, jsonEncode(row));
+      await _link.send(const {'type': 'ready'});
+      await who.readMail(while_: () => !_closed);
+      await _link.settled(); // their mail is in it before they look
+    } catch (_) {
+      _leave();
+      rethrow;
     }
-    _dbs.clear();
-    kv.clear();
-    events.clear();
+  }
+
+  void _lost(String why) {
+    if (_closed) return;
+    close();
+    onEnd?.call(why);
+  }
+
+  void _leave() {
+    who.onEvent = null;
+    WappEventBroker.instance.unregisterEngine(_id);
+    final p = _link.process;
+    _link.close();
+    if (p.links <= 1 && _pool.remove(p)) p.close();
   }
 
   @override
-  String get label => 'terminal $name';
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _leave();
+    open_--;
+  }
+
+  @override
+  void Function(String why)? onEnd;
+
+  /// For tests: whose process it is in.
+  ModuleProcess get process => _link.process;
+
   @override
   String get title => _pkg.title;
   @override
@@ -227,213 +267,157 @@ class PersonWapp extends WasmHost implements TextWapp {
     e.forEach(f);
   }
 
-  void _out(String json) {
-    final Object? m;
+  static Map<String, dynamic>? _said(String json) {
     try {
-      m = jsonDecode(json);
+      final m = jsonDecode(json);
+      return m is Map<String, dynamic> ? m : null;
     } catch (_) {
-      return;
+      return null;
     }
-    if (m is! Map<String, dynamic>) return;
+  }
+
+  void _out(String json) {
+    final m = _said(json);
+    if (m == null || _closed) return;
     final s = _screen;
     if (s != null) return s(m);
     if (_early.length < 500) _early.add(m);
   }
 
-  /// A command, taken before this returns: the module reads one message per
-  /// call, and events may be waiting before it.
   @override
-  void send(Map<String, Object?> msg) {
-    if (disposed) return;
-    inbox.add(jsonEncode(msg));
-    for (var i = 0; i < 16 && inbox.isNotEmpty; i++) {
-      run('module_handle_event');
+  Future<void> send(Map<String, Object?> msg,
+      {void Function(Map<String, dynamic> msg)? onMessage}) async {
+    if (_closed) return;
+    try {
+      await _link.send(msg,
+          onOut: onMessage == null
+              ? null
+              : (j) {
+                  final m = _said(j);
+                  if (m != null && !_closed) onMessage(m);
+                });
+    } on ModuleLost {
+      // Said by [onEnd].
     }
-  }
-
-  void _event(String topic, String data) {
-    if (events.length >= 1024) events.removeFirst();
-    events.add((topic, data));
   }
 
   void _coreNews() {
     while (true) {
       final ev = WappEventBroker.instance.recv(_id);
       if (ev == null) break;
-      _event(ev.topic, ev.data);
+      _link.event(ev.topic, ev.data);
     }
-    wake();
   }
-
-  // ---- its databases, in memory ----
-
-  final Map<String, ZxSqlDb> _byName = {};
-  final Map<int, ZxSqlDb> _dbs = {};
-  int _nextDb = 1;
-
-  @override
-  ZxSqlDb? dbOf(int h, String sql) => _dbs[h];
 
   // ---- its host calls ----
 
   static const _news = {'core.groups', 'core.names', 'core.moderation'};
 
-  String _group(int p, int n) =>
-      readStr(p, n).trim().replaceFirst('#', '').toUpperCase();
-
-  int _json(Object? v, int out, int cap) {
-    if (cap <= 0) return 0;
-    final b = utf8.encode(jsonEncode(v));
-    return b.length > cap ? -b.length : writeBytes(out, cap, b);
-  }
-
-  @override
-  List<WasmImport> imports() {
-    const i32 = ValueTy.i32, i64 = ValueTy.i64;
-    WasmImport f(String n, int params, Function body) => WasmImport(
-        'hal', n, WasmFunction(body, params: List.filled(params, i32), results: const [i32]));
+  static const Map<String, Shape> _calls = {
+    'event_subscribe': 's>i', 'event_unsubscribe': 's>i',
+    'ui_attached': '>i', 'identity': 't>i', 'xprs_kind': 'so>i',
+    'xprs_post': 'sz>i', 'xprs_history': 'so>i', 'xprs_groups': 'o>i',
+    'xprs_group_roster': 'so>i', 'xprs_group_moderation': 'so>i',
+    'xprs_group_role_at': 'ssi>i', 'xprs_group_rank': 'so>i',
+    'xprs_names': 'so>i', 'xprs_stations': 'o>i', 'xprs_station': 'so>i',
+    // Following is what a device keeps for its owner; receipts are sent by
+    // the device that keeps the mail.
+    'xprs_follow': 'si>i', 'xprs_read': 's>i',
     // Not in a terminal: a group is founded, run and joined on a phone, whose
     // owner keeps its record.
-    WasmImport no(String n, int params) => f(
-        n,
-        params,
-        switch (params) {
-          2 => (int a, int b) => -1,
-          3 => (int a, int b, int c) => -1,
-          4 => (int a, int b, int c, int d) => -1,
-          5 => (int a, int b, int c, int d, int e) => -1,
-          6 => (int a, int b, int c, int d, int e, int g) => -1,
-          _ => (int a, int b, int c, int d, int e, int g, int h) => -1,
-        });
-    return [
-      WasmImport('hal', 'msg_send', WasmFunction.voidReturn(
-          (int p, int n) => _out(readStr(p, n)), params: const [i32, i32])),
-      f('msg_available', 0, () => inbox.isEmpty ? 0 : utf8.encode(inbox.first).length),
-      f('kv_delete', 2, (int p, int n) => kv.remove(readStr(p, n)) == null ? -1 : 0),
-      f('event_subscribe', 2, (int p, int n) {
-        final t = readStr(p, n);
-        return _news.contains(t) ? WappEventBroker.instance.subscribe(_id, t) : 0;
-      }),
-      f('event_unsubscribe', 2,
-          (int p, int n) => WappEventBroker.instance.unsubscribe(_id, readStr(p, n))),
-      f('db_open', 2, (int p, int n) {
-        if (_byName.length >= 64) return -1;
-        final db = _byName[readStr(p, n)] ??= openMemoryStoreDb();
-        final h = _nextDb++;
-        _dbs[h] = db;
-        return h;
-      }),
-      // Its tables stay while the person does: a room opened again is there.
-      WasmImport('hal', 'db_close', WasmFunction.voidReturn(
-          (int h) {
-            _dbs.remove(h);
-          },
-          params: const [i32])),
-      WasmImport('hal', 'time_epoch', WasmFunction(
-          () => DateTime.now().millisecondsSinceEpoch ~/ 1000,
-          params: const [], results: const [i64])),
-      f('time_utc_offset', 0, () => DateTime.now().timeZoneOffset.inMinutes),
-      f('ui_attached', 0, () => 1),
-      f('i18n_get', 4, (int k, int kn, int o, int cap) {
-        final key = readStr(k, kn).replaceFirst('@', '');
-        final v = words('@$key');
-        return v == key ? 0 : writeStr(o, cap, v);
-      }),
-      f('identity', 2, (int p, int n) => writeStr(p, n, who.call)),
-      f('xprs_kind', 4, (int p, int n, int o, int cap) {
-        final k = utf8.encode(xprsAddressKind(readStr(p, n)));
-        return k.length > cap ? -k.length : writeBytes(o, cap, k);
-      }),
-      f('xprs_post', 4, (int p, int n, int o, int cap) {
+    'xprs_send': 'so>i', 'xprs_unlock': 'ss>i',
+    'xprs_group_moderate': 'sssi>i', 'xprs_group_accept': 's>i',
+    'xprs_group_appoint': 'ssi>i', 'xprs_group_closed': 'si>i',
+    'xprs_group_create': 'so>i', 'xprs_group_folder': 'sso>i',
+    'xprs_group_handover': 'ss>i', 'xprs_group_invite': 'ss>i',
+    'xprs_group_leave': 's>i', 'xprs_group_picture': 'ss>i',
+    'xprs_group_private': 'si>i', 'xprs_group_remove': 'ss>i',
+    'xprs_group_rename': 'ss>i',
+  };
+
+  static final Map<String, int> _fixed = {
+    'ui_attached': 1, 'xprs_follow': 0, 'xprs_read': 0, //
+    'xprs_group_moderate': -2,
+    for (final n in const [
+      'xprs_send', 'xprs_unlock', 'xprs_group_accept', 'xprs_group_appoint',
+      'xprs_group_closed', 'xprs_group_create', 'xprs_group_folder',
+      'xprs_group_handover', 'xprs_group_invite', 'xprs_group_leave',
+      'xprs_group_picture', 'xprs_group_private', 'xprs_group_remove',
+      'xprs_group_rename', //
+    ])
+      n: -1,
+  };
+
+  static String _group(Object? s) => '$s'.trim().replaceFirst('#', '').toUpperCase();
+
+  Answer _answer(String call, List a, Uint8List blob) {
+    Answer json(Object? v) => Answer.text(jsonEncode(v));
+    switch (call) {
+      case 'event_subscribe':
+        return Answer(
+            _news.contains(a[0]) ? WappEventBroker.instance.subscribe(_id, '${a[0]}') : 0);
+      case 'event_unsubscribe':
+        return Answer(WappEventBroker.instance.unsubscribe(_id, '${a[0]}'));
+      case 'identity':
+        return Answer.text(who.call);
+      case 'xprs_kind':
+        return Answer.text(xprsAddressKind('${a[0]}'));
+      case 'xprs_post':
         final Object? j;
         try {
-          j = jsonDecode(readStr(p, n));
+          j = jsonDecode('${a[0]}');
         } catch (_) {
-          return 0;
+          return const Answer(0);
         }
-        if (j is! Map<String, dynamic>) return 0;
+        if (j is! Map<String, dynamic>) return const Answer(0);
         final r = who.post(j);
-        if (r.ok && cap > 0) {
-          final w = writeStr(o, cap - 1, r.id);
-          mem[o + w] = 0;
-        }
-        return r.code;
-      }),
-      f('xprs_history', 4,
-          (int p, int n, int o, int cap) => _json(who.history(readStr(p, n)), o, cap)),
-      f('xprs_groups', 2, (int o, int cap) {
-        final b = xprsWappFit(who.groups(), cap);
-        return b == null ? 0 : writeBytes(o, cap, b);
-      }),
-      f('xprs_group_roster', 4,
-          (int p, int n, int o, int cap) => _json(who.roster(_group(p, n)), o, cap)),
-      f('xprs_group_moderation', 4, (int p, int n, int o, int cap) {
-        final g = _group(p, n);
-        return _json(
-            g == '*' || xprsIsOpenGroupName(g) || who.mayReadGroup(g)
-                ? xprsWappModeration(g)
-                : const [],
-            o,
-            cap);
-      }),
-      f('xprs_group_role_at', 5, (int p, int n, int cp, int cn, int ts) {
-        final g = _group(p, n), c = readStr(cp, cn).trim().toUpperCase();
-        if (g.isEmpty || g == '*' || c.isEmpty) return 0;
+        return r.ok ? Answer.text(r.id, r.code) : Answer(r.code);
+      case 'xprs_history':
+        return json(who.history('${a[0]}'));
+      case 'xprs_groups':
+        final b = xprsWappFit(who.groups(), a[0] as int);
+        return b == null ? const Answer(0) : Answer(null, Uint8List.fromList(b));
+      case 'xprs_group_roster':
+        return json(who.roster(_group(a[0])));
+      case 'xprs_group_moderation':
+        final g = _group(a[0]);
+        return json(g == '*' || xprsIsOpenGroupName(g) || who.mayReadGroup(g)
+            ? xprsWappModeration(g)
+            : const []);
+      case 'xprs_group_role_at':
+        final g = _group(a[0]), c = '${a[1]}'.trim().toUpperCase();
+        if (g.isEmpty || g == '*' || c.isEmpty) return const Answer(0);
         if (xprsIsOpenGroupName(g)) {
-          return XprsOpenGroupMods.instance.isMod(g, c) ? 3 : 0;
+          return Answer(XprsOpenGroupMods.instance.isMod(g, c) ? 3 : 0);
         }
-        return switch (XprsGroups.instance.roleAt(g, c, ts * 1000)) {
+        return Answer(switch (XprsGroups.instance.roleAt(g, c, (a[2] as int) * 1000)) {
           XprsRole.invited => 1,
           XprsRole.member => 2,
           XprsRole.mod => 3,
           XprsRole.admin => 4,
           _ => 0,
-        };
-      }),
-      f('xprs_names', 4, (int p, int n, int o, int cap) {
+        });
+      case 'xprs_group_rank':
+        final r = xprsGroupRankRows('${a[0]}'.trim());
+        return json({'sources': r.sources, 'rows': r.rows});
+      case 'xprs_names':
         Map q = const {};
         try {
-          q = jsonDecode(readStr(p, n)) as Map;
+          q = jsonDecode('${a[0]}') as Map;
         } catch (_) {}
-        return _json(
-            XprsNames.find(
-                query: '${q['q'] ?? ''}',
-                kind: '${q['kind'] ?? ''}',
-                limit: q['limit'] is int ? q['limit'] as int : 60,
-                self: who.call,
-                ask: q['ask'] == true),
-            o,
-            cap);
-      }),
+        return json(XprsNames.find(
+            query: '${q['q'] ?? ''}',
+            kind: '${q['kind'] ?? ''}',
+            limit: q['limit'] is int ? q['limit'] as int : 60,
+            self: who.call,
+            ask: q['ask'] == true));
       // Who the station hears, as it tells any visitor.
-      f('xprs_stations', 2, (int o, int cap) {
-        final b = utf8.encode(XprsMonitor.instance.stationsJson(forOwner: false));
-        return b.length > cap ? -b.length : writeBytes(o, cap, b);
-      }),
-      f('xprs_station', 4, (int p, int n, int o, int cap) {
-        final row = XprsMonitor.instance.stationJson(readStr(p, n), forOwner: false);
-        return row == null ? 0 : _json(row, o, cap);
-      }),
-      // Following is what a device keeps for its owner; receipts are sent by
-      // the device that keeps the mail.
-      f('xprs_follow', 3, (int a, int b, int c) => 0),
-      f('xprs_read', 2, (int a, int b) => 0),
-      no('xprs_send', 4),
-      no('xprs_unlock', 4),
-      f('xprs_group_moderate', 7, (int a, int b, int c, int d, int e, int g, int h) => -2),
-      no('xprs_group_accept', 2),
-      no('xprs_group_appoint', 5),
-      no('xprs_group_closed', 3),
-      no('xprs_group_create', 4),
-      no('xprs_group_folder', 6),
-      no('xprs_group_handover', 4),
-      no('xprs_group_invite', 4),
-      no('xprs_group_leave', 2),
-      no('xprs_group_picture', 4),
-      no('xprs_group_private', 3),
-      no('xprs_group_rank', 4),
-      no('xprs_group_remove', 4),
-      no('xprs_group_rename', 4),
-    ];
+      case 'xprs_stations':
+        return Answer.text(XprsMonitor.instance.stationsJson(forOwner: false));
+      case 'xprs_station':
+        final row = XprsMonitor.instance.stationJson('${a[0]}', forOwner: false);
+        return row == null ? const Answer(0) : json(row);
+    }
+    return const Answer(-1);
   }
 }

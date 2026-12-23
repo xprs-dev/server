@@ -5,8 +5,9 @@
  * `XprsBotArchive`), wired by `MeshService.start` exactly as on a phone.
  * What a bot DOES is its script, a WebAssembly module built from C over
  * apps/sdk/bot.h and kept in its archive. The app runs those modules in its
- * wapp engine; the server runs nothing else in WebAssembly, so it hosts
- * them here with only the calls bot.h makes:
+ * wapp engine; here each has a process of its own (wapps/module_process.dart),
+ * so a script that hangs or crashes is that bot and nothing else: it is noted
+ * and started again. It has only the calls bot.h makes:
  *
  *   log, kv_get/kv_set, msg_recv/msg_send, event_subscribe/available/recv,
  *   db_open/exec/query, http_request2/poll/status/read_response/free,
@@ -24,7 +25,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:wasm_run/wasm_run.dart';
 import 'package:xprs_core/src/profile/profile_storage.dart';
 import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/log_service.dart';
@@ -33,9 +33,9 @@ import 'package:xprs_core/src/services/xprs/xprs_bot_groups.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_presence.dart' show xprsNetworkOf;
-import 'package:xprs_core/src/storage/store_db.dart' show ZxSqlDb;
 
-import '../wapps/wasm_host.dart';
+import '../wapps/module_process.dart';
+import '../wapps/module_wire.dart';
 
 /// The runner word the server writes on the bots it runs.
 const String kServerRunner = 'server';
@@ -66,6 +66,10 @@ class ServerBots {
 
   Future<void> stop() async {
     _minute?.cancel();
+    for (final t in _again.values) {
+      t.cancel();
+    }
+    _again.clear();
     for (final c in _running.keys.toList()) {
       await _stop(c);
     }
@@ -96,29 +100,48 @@ class ServerBots {
       if (!want.contains(c)) await _stop(c);
     }
     for (final c in want) {
-      if (!_running.containsKey(c)) await _start(c);
+      if (!_running.containsKey(c) && !_again.containsKey(c)) await _start(c);
     }
+  }
+
+  // One that was lost, waiting to be started again.
+  final Map<String, Timer> _again = {};
+  final Map<String, Restarts> _restarts = {};
+
+  void _lost(String call, String why) {
+    _running.remove(call)?.dispose();
+    if (!_started) return;
+    final r = _restarts[call] ??= Restarts();
+    final wait = r.next();
+    LogService.instance.add('bots: $call was lost ($why); started again in '
+        '${wait.inSeconds} s (${r.recent} in the last half hour)');
+    _again[call]?.cancel();
+    _again[call] = Timer(wait, () {
+      _again.remove(call);
+      unawaited(sync());
+    });
   }
 
   Future<void> _start(String call) async {
     final a = XprsBotArchive.of(call);
     final wasm = a?.bytes('module');
     if (a == null || wasm == null) return;
-    final e = _BotEngine(call, a);
+    _BotEngine? e;
     try {
-      await e.load(wasm);
+      e = _BotEngine(call, a, await ModuleProcess.start('bot $call'), (why) => _lost(call, why));
       _running[call] = e;
-      e.run('module_init');
+      await e.load(wasm);
       final owners = XprsBots.instance.owners();
-      e.send({
+      await e.send({
         'type': 'bot.start',
         'call': call,
         'owner': owners.isEmpty ? '' : owners.first,
       });
       LogService.instance.add('bots: $call started');
     } catch (err) {
-      e.dispose();
       LogService.instance.add('bots: $call could not start: $err');
+      // Lost while it started is told by _lost.
+      if (e == null || identical(_running[call], e)) _lost(call, '$err');
     }
   }
 
@@ -126,7 +149,7 @@ class ServerBots {
     final e = _running.remove(call);
     if (e == null) return;
     try {
-      e.send({'type': 'bot.stop'});
+      await e.send({'type': 'bot.stop'});
     } catch (_) {}
     e.dispose();
     LogService.instance.add('bots: $call stopped');
@@ -150,31 +173,36 @@ class _Http {
 }
 
 /// One bot's module and the state its calls keep.
-class _BotEngine extends WasmHost {
-  _BotEngine(this.call, this.archive) : engineId = 'bot-$call' {
+class _BotEngine {
+  _BotEngine(this.call, this.archive, ModuleProcess process, void Function(String why) lost)
+      : engineId = 'bot-$call' {
+    _link = ModuleLink(process, 'bot $call',
+        onCall: _answer,
+        // The AI broker is the app's: a request sent here is not answered.
+        onOut: (_) {},
+        onKv: _keep,
+        lost: lost);
     WappEventBroker.instance.registerEngine(engineId, onEvent: () {
       while (true) {
         final ev = WappEventBroker.instance.recv(engineId);
         if (ev == null) break;
-        events.add((ev.topic, ev.data));
+        _link.event(ev.topic, ev.data);
       }
-      wake();
     });
-    _loadKv();
   }
 
-  @override
-  String get label => 'bot $call';
+  late final ModuleLink _link;
+  bool disposed = false;
 
-  // Its database is its own store; what the host keeps there is refused.
-  @override
-  ZxSqlDb? dbOf(int h, String sql) =>
-      XprsBotArchive.touchesHost(sql) ? null : archive.db;
+  Future<void> send(Map<String, Object?> msg) => _link.send(msg);
+  void run(String export) => _link.run(export);
 
-  @override
   void dispose() {
-    super.dispose();
+    if (disposed) return;
+    disposed = true;
     WappEventBroker.instance.unregisterEngine(engineId);
+    _link.close();
+    _link.process.close();
   }
 
   final String call;
@@ -191,23 +219,25 @@ class _BotEngine extends WasmHost {
 
   // ── kv, in the archive files (kv.json, as the app keeps it) ────────────
 
-  void _loadKv() {
+  Map<String, Uint8List> _loadKv() {
     final b = _files.readBytesSync('kv.json');
-    if (b == null) return;
+    if (b == null) return const {};
     try {
       final m = jsonDecode(utf8.decode(b)) as Map<String, dynamic>;
-      for (final e in m.entries) {
-        kv[e.key] = Uint8List.fromList((e.value as String).codeUnits);
-      }
-    } catch (_) {}
+      return {
+        for (final e in m.entries)
+          e.key: Uint8List.fromList((e.value as String).codeUnits)
+      };
+    } catch (_) {
+      return const {};
+    }
   }
 
-  @override
-  void kvChanged() {
-    _files.writeStringSync('kv.json', jsonEncode({
-      for (final e in kv.entries) e.key: String.fromCharCodes(e.value),
-    }));
-  }
+  void _keep(Map<String, Uint8List> kv) => _files.writeStringSync(
+      'kv.json',
+      jsonEncode({
+        for (final e in kv.entries) e.key: String.fromCharCodes(e.value),
+      }));
 
   // ── the web ────────────────────────────────────────────────────────────
 
@@ -236,136 +266,130 @@ class _BotEngine extends WasmHost {
       client.close(force: true);
       s.done = true;
     }
-    if (!disposed) send({'type': 'http.done', 'id': h});
+    if (!disposed) unawaited(send({'type': 'http.done', 'id': h}).catchError((_) {}));
   }
 
-  // ── the imports ────────────────────────────────────────────────────────
+  // ── its host calls ─────────────────────────────────────────────────────
 
-  Future<void> load(Uint8List wasm) async =>
-      loadModule(await WasmHost.compile(wasm));
+  Future<void> load(Uint8List wasm) =>
+      _link.open(wasm, calls: _calls, fixed: _fixed, kv: _loadKv());
 
-  @override
-  List<WasmImport> imports() {
-    const i32 = ValueTy.i32;
-    return [
-      // The AI broker is the app's: a request sent here is not answered.
-      WasmImport('hal', 'msg_send', WasmFunction.voidReturn(
-        (int p, int n) {}, params: [i32, i32],
-      )),
-      WasmImport('hal', 'event_subscribe', WasmFunction(
-        (int p, int n) {
-          final t = readStr(p, n);
-          // Its own packets, and the posts of the groups it reads
-          // (watch_groups), with the likes on them (watch_likes).
-          if (t != XprsBots.topic &&
-              t != 'xprs.message' &&
-              t != 'xprs.reaction') {
-            return -1;
-          }
-          return WappEventBroker.instance.subscribe(engineId, t);
-        },
-        params: [i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'db_open', WasmFunction(
-        (int p, int n) => 1, params: [i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'http_request2', WasmFunction(
-        (int method, int up, int un, int hp, int hn, int bp, int bn, int tms) {
-          final Uri uri;
-          try {
-            uri = Uri.parse(readStr(up, un));
-          } catch (_) {
-            return -1;
-          }
-          if (!uri.hasScheme) return -1;
-          final headers = <String, String>{};
-          for (final line in readStr(hp, hn).split('\n')) {
-            final c = line.indexOf(':');
-            if (c > 0) headers[line.substring(0, c).trim()] = line.substring(c + 1).trim();
-          }
-          final h = _nextHttp++;
-          final s = _http[h] = _Http();
-          final ms = tms <= 0 ? 30000 : tms.clamp(1000, 600000);
-          unawaited(_fetch(h, s, method, uri, headers,
-              bn > 0 ? readBytes(bp, bn) : null, Duration(milliseconds: ms)));
-          return h;
-        },
-        params: [i32, i32, i32, i32, i32, i32, i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'http_poll', WasmFunction(
-        (int h) {
-          final s = _http[h];
-          if (s == null) return -1;
-          if (!s.done) return 0;
-          return s.failed ? -1 : 1;
-        },
-        params: [i32], results: [i32],
-      )),
-      WasmImport('hal', 'http_status', WasmFunction(
-        (int h) => _http[h]?.status ?? -1, params: [i32], results: [i32],
-      )),
-      WasmImport('hal', 'http_read_response', WasmFunction(
-        (int h, int p, int cap) {
-          final s = _http[h];
-          if (s == null || !s.done) return -1;
-          final left = s.body.length - s.read;
-          if (left <= 0 || cap <= 0) return 0;
-          final n = left < cap ? left : cap;
-          mem.setRange(p, p + n, s.body, s.read);
-          s.read += n;
-          return n;
-        },
-        params: [i32, i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'http_free', WasmFunction.voidReturn(
-        (int h) {
-          _http.remove(h);
-        },
-        params: [i32],
-      )),
+  static const Map<String, Shape> _calls = {
+    'event_subscribe': 's>i',
+    'db_open': 's>i', 'db_exec': 'iss>i', 'db_query': 'isso>i',
+    'http_request2': 'issbi>i', 'http_poll': 'i>i', 'http_status': 'i>i',
+    'http_read_response': 'it>i', 'http_free': 'i>v',
+    'bot_say': 's>i', 'bot_group': 'so>i',
+    // Moderating is the owner's own station, and this host has none.
+    'xprs_group_moderate': 'sssi>i', 'xprs_send': 's>i',
+  };
+  static const Map<String, int> _fixed = {
+    'db_open': 1, 'xprs_group_moderate': -2, 'xprs_send': -1 //
+  };
+
+  Answer _answer(String name, List a, Uint8List blob) {
+    switch (name) {
+      case 'event_subscribe':
+        final t = '${a[0]}';
+        // Its own packets, and the posts of the groups it reads
+        // (watch_groups), with the likes on them (watch_likes).
+        if (t != XprsBots.topic && t != 'xprs.message' && t != 'xprs.reaction') {
+          return const Answer(-1);
+        }
+        return Answer(WappEventBroker.instance.subscribe(engineId, t));
+      // Its database is its own store; what the host keeps there is refused.
+      case 'db_exec':
+        if (XprsBotArchive.touchesHost('${a[1]}')) return const Answer(-1);
+        try {
+          archive.db.execute('${a[1]}', _params('${a[2]}'));
+          return const Answer(0);
+        } catch (_) {
+          return const Answer(-1);
+        }
+      case 'db_query':
+        final cap = a[3] as int;
+        if (cap <= 0 || XprsBotArchive.touchesHost('${a[1]}')) return const Answer(-1);
+        try {
+          final rs = archive.db.select('${a[1]}', _params('${a[2]}'));
+          final cols = rs.columnNames;
+          final b = utf8.encode(jsonEncode([
+            for (final r in rs) {for (final c in cols) c: r[c]}
+          ]));
+          return b.length > cap ? const Answer(-2) : Answer(null, b);
+        } catch (_) {
+          return const Answer(-1);
+        }
+      case 'http_request2':
+        final Uri uri;
+        try {
+          uri = Uri.parse('${a[1]}');
+        } catch (_) {
+          return const Answer(-1);
+        }
+        if (!uri.hasScheme) return const Answer(-1);
+        final headers = <String, String>{};
+        for (final line in '${a[2]}'.split('\n')) {
+          final c = line.indexOf(':');
+          if (c > 0) headers[line.substring(0, c).trim()] = line.substring(c + 1).trim();
+        }
+        final h = _nextHttp++;
+        final s = _http[h] = _Http();
+        final tms = a[4] as int;
+        final ms = tms <= 0 ? 30000 : tms.clamp(1000, 600000);
+        unawaited(_fetch(h, s, a[0] as int, uri, headers,
+            blob.isEmpty ? null : Uint8List.fromList(blob), Duration(milliseconds: ms)));
+        return Answer(h);
+      case 'http_poll':
+        final s = _http[a[0]];
+        return Answer(s == null ? -1 : !s.done ? 0 : s.failed ? -1 : 1);
+      case 'http_status':
+        return Answer(_http[a[0]]?.status ?? -1);
+      case 'http_read_response':
+        final s = _http[a[0]], cap = a[1] as int;
+        if (s == null || !s.done) return const Answer(-1);
+        final left = s.body.length - s.read;
+        if (left <= 0 || cap <= 0) return const Answer(0);
+        final n = left < cap ? left : cap;
+        final part = Uint8List.sublistView(s.body, s.read, s.read + n);
+        s.read += n;
+        return Answer(null, part);
+      case 'http_free':
+        _http.remove(a[0]);
+        return const Answer(null);
       // One wire the bot says: the core signs it with the bot key and
       // chooses how it travels. Only its own callsign may be in f:.
-      WasmImport('hal', 'bot_say', WasmFunction(
-        (int p, int n) {
-          final XprsPacket pk;
-          try {
-            final j = jsonDecode(readStr(p, n));
-            if (j is! Map) return -1;
-            pk = XprsPacket.of({
-              for (final e in j.entries)
-                if (e.value is String) '${e.key}': e.value as String,
-            });
-          } catch (_) {
-            return -1;
-          }
-          final f = (pk['f'] ?? '').toUpperCase();
-          // Another network's words, carried in as a gateway (9.11.5).
-          if (f != call && xprsNetworkOf(f) != null) {
-            return XprsBots.instance.say(pk.encode(), gateway: call);
-          }
-          if (f != call) return -2;
-          return XprsBots.instance.say(pk.encode());
-        },
-        params: [i32, i32], results: [i32],
-      )),
+      case 'bot_say':
+        final XprsPacket pk;
+        try {
+          final j = jsonDecode('${a[0]}');
+          if (j is! Map) return const Answer(-1);
+          pk = XprsPacket.of({
+            for (final e in j.entries)
+              if (e.value is String) '${e.key}': e.value as String,
+          });
+        } catch (_) {
+          return const Answer(-1);
+        }
+        final f = (pk['f'] ?? '').toUpperCase();
+        // Another network's words, carried in as a gateway (9.11.5).
+        if (f != call && xprsNetworkOf(f) != null) {
+          return Answer(XprsBots.instance.say(pk.encode(), gateway: call));
+        }
+        return Answer(f == call ? XprsBots.instance.say(pk.encode()) : -2);
       // What the bot does about closed groups, with its own key (core
       // xprsBotGroup): the JSON answer, or minus the size it needs.
-      WasmImport('hal', 'bot_group', WasmFunction(
-        (int p, int n, int o, int cap) {
-          final bytes = utf8.encode(xprsBotGroup(call, readStr(p, n)));
-          if (bytes.length > cap) return -bytes.length;
-          return writeBytes(o, cap, bytes);
-        },
-        params: [i32, i32, i32, i32], results: [i32],
-      )),
-      // Moderating is the owner's own station, and this host has none.
-      WasmImport('hal', 'xprs_group_moderate', WasmFunction(
-        (int a, int b, int c, int d, int e, int f, int g) => -2,
-        params: [i32, i32, i32, i32, i32, i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'xprs_send', WasmFunction(
-        (int a, int b) => -1, params: [i32, i32], results: [i32],
-      )),
-    ];
+      case 'bot_group':
+        return Answer.text(xprsBotGroup(call, '${a[0]}'));
+    }
+    return const Answer(-1);
+  }
+
+  static List<Object?> _params(String json) {
+    try {
+      final v = jsonDecode(json);
+      return v is List ? v : const [];
+    } catch (_) {
+      return const [];
+    }
   }
 }

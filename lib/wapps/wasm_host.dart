@@ -1,9 +1,10 @@
 /*
- * WasmHost -- a WebAssembly module of XPRS running on the server: its memory,
- * its inbox and events, its clockless wake-ups, its fuel, and the host calls
- * every one of them has. What it may do beyond that is its own list
- * ([imports]): a bot's (bots/bot_host.dart) or that of a wapp somebody uses in
- * the terminal (person_wapp.dart).
+ * WasmHost -- a WebAssembly module of XPRS running in a process of its own
+ * (module_child.dart): its memory, its inbox and events, its fuel, and the host
+ * calls every one of them has. What it may do beyond that is its own list
+ * ([imports]), answered by the server: a bot's (bots/bot_host.dart) or that of
+ * a wapp somebody uses in the terminal (person_wapp.dart). Nothing here runs in
+ * the server itself.
  */
 import 'dart:async';
 import 'dart:collection';
@@ -66,9 +67,32 @@ abstract class WasmHost {
     run('module_handle_event');
   }
 
+  /// The modules inside a call right now, whichever they are, and what was
+  /// asked of modules meanwhile, in order.
+  ///
+  /// The runtime has ONE lock for all of them. A person wrote in a public
+  /// room, the post woke a bot from inside the chat's own host call, and the
+  /// bot's call waited for the lock its caller held: the whole server stood
+  /// still (2026-12-23). So no module is ever run inside a call of another;
+  /// it runs right after.
+  static int _inAny = 0;
+  static final List<(WasmHost, String)> _after = [];
+
+  static void _runAfter() {
+    while (_after.isNotEmpty) {
+      final (h, export) = _after.removeAt(0);
+      h.run(export);
+    }
+  }
+
   void run(String export) {
     final i = _instance;
     if (i == null || disposed) return;
+    if (_inAny > 0) {
+      _after.add((this, export));
+      if (_after.length == 1) scheduleMicrotask(_runAfter);
+      return;
+    }
     final f = i.getFunction(export);
     if (f == null) return;
     final fuel = i.fuel();
@@ -79,12 +103,14 @@ abstract class WasmHost {
       }
     }
     _inModule++;
+    _inAny++;
     try {
       f.call([]);
     } catch (e) {
       LogService.instance.add('$label: $export failed: $e');
     } finally {
       _inModule--;
+      _inAny--;
     }
   }
 
@@ -120,7 +146,14 @@ abstract class WasmHost {
 
   Future<void> loadModule(WasmModule module) async {
     final b = module.builder();
-    for (final imp in [..._common(), ...imports(), ...wasi()]) {
+    final own = imports();
+    final named = {for (final i in own) i.name};
+    for (final imp in [
+      for (final c in _common())
+        if (!named.contains(c.name)) c,
+      ...own,
+      ...wasi()
+    ]) {
       try {
         b.addImports([imp]);
       } catch (_) {

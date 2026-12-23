@@ -34,6 +34,8 @@ import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/xprs/xprs_vocab.dart';
 import 'package:xprs_server/bots/bot_host.dart';
 
+import 'support/module_host.dart';
+
 /// A banner Karma sent: to whom, its caption, the picture, the buttons.
 typedef Photo = ({String chat, String caption, Uint8List jpeg, String markup});
 
@@ -339,6 +341,7 @@ class FakeTelegram {
 }
 
 void main() {
+  setUpAll(useModuleHost);
   final module = File('../apps/bots/karma/karma.wasm');
   final ready = Platform.environment['WASM_RUN_DART_DYNAMIC_LIBRARY'] != null &&
       module.existsSync();
@@ -400,7 +403,7 @@ void main() {
                 'ts:${xprsNowTs(DateTime.now().millisecondsSinceEpoch + 1000 * ts++)} m:$text')!,
             myKey),
         bearer: 'lan');
-    String lastSaid() => aired.lastWhere((p) => p.type == 'message')['m'] ?? '';
+    String lastSaid() => aired.where((p) => p.type == 'message').lastOrNull?['m'] ?? '';
 
     final shots = Platform.environment['KARMA_SHOTS'];
     var shot = 0;
@@ -1150,7 +1153,7 @@ void main() {
 
     // On XPRS: the same game in words.
     var ts = 0;
-    String lastSaid() => aired.lastWhere((p) => p.type == 'message')['m'] ?? '';
+    String lastSaid() => aired.where((p) => p.type == 'message').lastOrNull?['m'] ?? '';
     Future<String> say(String text) async {
       final before = aired.where((p) => p.type == 'message').length;
       bots.offer(

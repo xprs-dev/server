@@ -122,7 +122,7 @@ packages:
     source: hosted
     version: "2.9.0"
   ffi:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: ffi
       sha256: "6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45"
@@ -587,6 +587,6 @@ packages:
       path: "../../x1watt/zx"
       relative: true
     source: path
-    version: "0.7.0"
+    version: "0.8.0"
 sdks:
   dart: ">=3.13.0 <4.0.0"

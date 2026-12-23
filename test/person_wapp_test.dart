@@ -2,6 +2,7 @@
 /// people at once: what one says the other reads, and nobody reads more.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -17,10 +18,15 @@ import 'package:xprs_core/src/services/terminal/term_shell.dart';
 import 'package:xprs_core/src/services/terminal/xprs_home.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
+import 'package:xprs_core/src/services/xprs/xprs_group_index.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_server/wapps/embedded_wapps.dart';
+import 'package:xprs_server/wapps/module_process.dart';
 import 'package:xprs_server/wapps/person_wapp.dart';
+import 'package:xprs_server/watch/incidents.dart';
+
+import 'support/module_host.dart';
 
 class Person {
   Person() {
@@ -55,9 +61,16 @@ class Desk {
   late final XprsHome home;
   final _out = StringBuffer();
 
+  final _all = StringBuffer();
+  String get seenAll {
+    seen;
+    return '$_all';
+  }
+
   String get seen {
     final s = '$_out'.replaceAll(RegExp(r'\x1b\[[0-9;]*[A-Za-z]'), '');
     _out.clear();
+    _all.write(s);
     return s;
   }
 
@@ -75,12 +88,14 @@ class Desk {
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
 
 void main() {
+  setUpAll(useModuleHost);
   late Person anna, ben, eve;
   late WebChatApi api;
   late List<String> aired;
   late Desk a, b;
   late Directory dir;
   var clock = 0;
+  void Function()? whileSaid;
 
   setUp(() {
     XprsPerson.debugForgetPace();
@@ -102,6 +117,7 @@ void main() {
         held: (_) => 0,
         receive: (w) {
           aired.add(w);
+          whileSaid?.call();
           final p = XprsPacket.parse(w)!;
           XprsArchive.instance.admit(p, bearer: 'internet');
           XprsPersons.instance.offer(p, bearer: 'internet');
@@ -115,6 +131,7 @@ void main() {
     b = Desk(ben, api, nowMs: () => clock);
   });
   tearDown(() {
+    whileSaid = null;
     a.home.close();
     b.home.close();
     XprsArchive.instance.close();
@@ -161,15 +178,187 @@ void main() {
     await a.type('cd chat/global');
     await a.type('one');
     final n = aired.length;
-    expect(await a.type('two'), contains('One message a minute'));
+    expect(await a.type('two'), contains('one message per minute'));
     a.home.close();
     a = Desk(anna, api, nowMs: () => clock);
     await a.type('cd chat/global');
-    expect(await a.type('two'), contains('One message a minute'));
+    expect(await a.type('two'), contains('one message per minute'));
     expect(aired, hasLength(n));
     clock += 60000;
     await a.type('two');
     expect(aired, hasLength(n + 1));
+  });
+
+  test('a module woken in the middle of a post does not stop the server',
+      () async {
+    // What a bot on the same server is: something said in a public room wakes
+    // it from inside the call that says it. The runtime has one lock.
+    final bot = await PersonWapp.open('chat', XprsPerson(eve.call, eve.key, api: api));
+    addTearDown(bot.close);
+    var woken = 0;
+    whileSaid = () {
+      woken++;
+      unawaited(bot.send(const {'type': 'ready'}));
+    };
+    await a.type('cd chat/global');
+    expect(await a.type('good morning'), contains('good morning'));
+    expect(woken, 1);
+    // And the person goes on: back, elsewhere, and again.
+    expect(await a.type('ls'), contains('good morning'));
+    await a.type('cd ..');
+    expect(a.home.sh.path, '/chat');
+    clock += 60000;
+    await a.type('cd regional');
+    expect(await a.type('and here'), contains('and here'));
+    expect(woken, 2);
+  });
+
+  test('the process of a wapp dies: said, opened again where the person was, '
+      'and on they go', () async {
+    Incidents.init(dir.path);
+    await a.type('cd chat/global');
+    await b.type('cd chat/global');
+    await a.type('before');
+    final was = ModuleProcess.all.toList();
+    expect(was, hasLength(2), reason: 'one each');
+    final mine = was.firstWhere((p) => p != was.last);
+    a.seen;
+    Process.killPid(mine.pid, ProcessSignal.sigkill);
+    for (var i = 0; i < 100 && !a.seenAll.contains('works again'); i++) {
+      await settle();
+    }
+    expect(a.seenAll, contains('works again'));
+    expect(a.home.sh.path, '/chat/Global chat');
+    clock += 60000;
+    expect(await a.type('after'), contains('after'));
+    // The other one noticed nothing but the words.
+    expect(b.seen, allOf(contains('after'), isNot(contains('problem'))));
+    final i = Incidents.last().single;
+    expect(i['what'], contains('terminal chat'));
+    expect(i['what'], contains('signal 9'));
+  });
+
+  test('a module that hangs is ended and started again', () async {
+    Incidents.init(dir.path);
+    final patience = ModuleProcess.patience;
+    ModuleProcess.patience = const Duration(seconds: 2);
+    addTearDown(() => ModuleProcess.patience = patience);
+    await a.type('cd chat/global');
+    Process.killPid(ModuleProcess.all.single.pid, ProcessSignal.sigstop);
+    // Typed into a wapp that does not answer: the line comes back.
+    final t = Stopwatch()..start();
+    await a.home.sh.run('is anybody there').timeout(const Duration(seconds: 10));
+    expect(t.elapsed, lessThan(const Duration(seconds: 6)));
+    for (var i = 0; i < 100 && !a.seenAll.contains('works again'); i++) {
+      await settle();
+    }
+    expect(a.seenAll, contains('works again'));
+    expect(Incidents.last().single['what'], contains('did not answer'));
+    expect(Incidents.last().single['doing'], contains('cli.run say'));
+    expect(await a.type('here I am'), contains('here I am'));
+  });
+
+  test('an idle one is asked for a sign of life', () async {
+    Incidents.init(dir.path);
+    final patience = ModuleProcess.patience;
+    ModuleProcess.patience = const Duration(seconds: 1);
+    addTearDown(() => ModuleProcess.patience = patience);
+    await a.type('cd chat');
+    await ModuleProcess.check();
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(Incidents.last(), isEmpty, reason: 'alive');
+    Process.killPid(ModuleProcess.all.single.pid, ProcessSignal.sigstop);
+    await ModuleProcess.check();
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(Incidents.last().single['doing'], 'a sign of life');
+  });
+
+  test('public groups: the most active, the largest, the growing; entered by '
+      'name', () async {
+    final w = xprsWeekOf(DateTime.now().millisecondsSinceEpoch);
+    XprsGroupStats g(String name, {int posts = 0, int? members, int joins = 0}) {
+      final s = XprsGroupStats(name)..members = members;
+      for (final (k, n) in [('p', posts), ('s', posts ~/ 3 + 1), ('j', joins)]) {
+        final sk = s.week(w).kinds[k] = XprsSketch();
+        for (var i = 0; i < n; i++) {
+          sk.add('$name$k$i');
+        }
+      }
+      return s;
+    }
+
+    XprsGroupRanking.instance.put('X3OTHR', 'aa', {
+      '#PORTUGAL': g('#PORTUGAL', posts: 90),
+      '#PORTO': g('#PORTO', posts: 12),
+    });
+    addTearDown(XprsGroupRanking.instance.debugReset);
+    // From the first folder, before anything was opened.
+    final top = await a.type('groups');
+    expect(top, contains('Most active public groups'));
+    expect(top.indexOf('PORTUGAL'), lessThan(top.indexOf('PORTO ')));
+    expect(top, matches(RegExp(r'PORTUGAL\s+~\d+ posts / \d+ people')));
+    expect(await a.type('groups growing'), contains('No public group'));
+    expect(await a.type('groups what'), contains('groups members'));
+    expect(await a.type('open nowhere'), contains('No person or group'));
+    await a.type('open #portugal');
+    expect(a.home.sh.path, '/chat/#PORTUGAL');
+    expect(await a.type('hello group'), contains('hello group'));
+    expect(XprsPacket.parse(aired.last)!['d'], 'PORTUGAL');
+    // Ben finds it too, goes in and reads.
+    await b.type('cd chat');
+    await b.type('open #PORTUGAL');
+    expect(await b.type('ls'), contains('hello group'));
+  });
+
+  test('told of a private message with nothing open; commands and Tab from the '
+      'first folder', () async {
+    await a.type('msg ${ben.call} are you there');
+    await settle();
+    expect(b.seen, contains('${anna.call} wrote to you. Type msg ${anna.call}'));
+    expect(await b.type('msg ${anna.call}'), contains('are you there'));
+    final c = Desk(eve, api);
+    addTearDown(c.home.close);
+    expect((await c.tab('gro')).options, ['groups']);
+    expect((await c.tab('groups m')).options, ['members']);
+    expect(await c.type('help'), allOf(contains('groups'), contains('msg')));
+  });
+
+  test('inside a room msg is never said to everybody', () async {
+    await a.type('cd chat/global');
+    final n = aired.length;
+    expect(await a.type('msg nobodyhere my secret'), contains('No person or group'));
+    expect(aired, hasLength(n));
+    await a.type('msg ${ben.call} my secret');
+    for (final w in aired.skip(n)) {
+      expect(XprsPacket.parse(w)!['d'], ben.call);
+      expect(w, isNot(contains('secret')));
+    }
+    expect(a.home.sh.path, '/chat/${ben.call}');
+    // Ordinary sentences stay sentences.
+    clock += 60000;
+    await a.type('cd ../global');
+    expect(await a.type('open the window please'), contains('open the window'));
+  });
+
+  test('one person, by name or callsign, from anywhere; and an answer',
+      () async {
+    expect(await b.type('set settings/name Benny'), contains('Saved'));
+    expect(await a.type('msg'), contains('Example'));
+    final said = await a.type('msg benny shall we meet at five');
+    expect(a.home.sh.path, startsWith('/chat/'));
+    expect(said, contains('shall we meet at five'));
+    final p = XprsPacket.parse(aired.last)!;
+    expect(p['d'], ben.call);
+    expect(p.has('x'), isTrue, reason: 'sealed');
+    // He is told where he is, and answers from there.
+    await settle();
+    await b.type('cd chat');
+    final back = await b.type('msg ${anna.call.toLowerCase()} yes');
+    expect(back, allOf(contains('shall we meet at five'), contains('yes')));
+    await settle();
+    expect(a.seen, contains('yes'));
+    clock += 60000;
+    expect(await b.type('msg ${ben.call} me'), contains('That is you'));
   });
 
   test('a private message is sealed, opened by the two of them, and read by '
@@ -221,7 +410,9 @@ void main() {
     for (final c in ['ls', 'ls -5', 'ls -l', 'like', 'help', '/who', '/find anna', '/nonsense', 'like 00:00:00']) {
       expect(await said(c), isNull, reason: c);
     }
-    expect(await a.type('/nonsense'), contains('no such command'));
+    expect(await a.type('/nonsense'), contains('Unknown command'));
+    expect(await a.type('cd ..'), contains('groups'), reason: 'said once');
+    await a.type('cd global');
     expect(await a.type('cd ..'), isEmpty);
     expect(a.home.sh.path, '/chat');
     expect(await said('hello'), isNull, reason: 'outside a room nothing is said');
@@ -252,7 +443,9 @@ void main() {
     keys('second\r');
     await settle();
     expect(b.seen, allOf(contains('first'), isNot(contains('second'))));
-    expect(a.seen, contains('One message a minute'));
+    expect(a.seen, contains('one message per minute'));
+    expect(a.home.sh.line.line, isEmpty, reason: 'the next command is typed on a clean line');
+    keys('\x1b[A');
     expect(a.home.sh.line.line, 'second');
     await b.type('while you wait');
     expect(a.seen, contains('while you wait'));
@@ -305,17 +498,17 @@ void main() {
     t = await a.tab('like ${time(late_).substring(0, 5)}');
     expect(t.options.toSet(), {'${time(late_)} ${ben.call}', '${time(late_)} ${eve.call}'});
 
-    expect(await a.type('like ${time(late_)}'), contains('Several match'));
+    expect(await a.type('like ${time(late_)}'), contains('More than one message'));
     await a.type('like ${time(late_)} ${eve.call.toLowerCase()}');
     expect(XprsPacket.parse(aired.last)!['add'], 'like');
     await a.type('reply ${day(old)} 12:34:56 I saw it');
     final p = XprsPacket.parse(aired.last)!;
     expect(p['m'], 'I saw it');
     expect(p['r'], hasLength(6));
-    expect(await a.type('like 00:00'), anyOf(contains('Nobody said'), contains('Several')));
-    expect(await a.type('like'), contains('Name it by its time'));
+    expect(await a.type('like 00:00'), anyOf(contains('Nobody wrote'), contains('Several')));
+    expect(await a.type('like'), contains('Type its time'));
     clock += 60000;
-    expect(await a.type('edit ${time(late_)} mine now'), contains('You said nothing'));
+    expect(await a.type('edit ${time(late_)} mine now'), contains('You wrote nothing'));
   });
 
   test('a link is sent with the summary of its page and its picture', () async {
