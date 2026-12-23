@@ -91,6 +91,9 @@ class FakeTelegram {
         result = List.of(_queue);
       } else if (path.endsWith('/setChatMenuButton') || path.endsWith('/setMyCommands')) {
         setUp[path.substring(path.lastIndexOf('/') + 1)] = req.uri.queryParameters;
+      } else if (path.endsWith('/setMessageReaction')) {
+        final q = req.uri.queryParameters;
+        reacted.add(('${q['chat_id']}/${q['message_id']}', q['reaction'] ?? ''));
       } else if (path.endsWith('/getChatMember')) {
         final q = req.uri.queryParameters;
         memberAsks++;
@@ -234,6 +237,21 @@ class FakeTelegram {
             'chat': {'id': id, 'type': 'private'},
           },
           'data': data,
+        },
+      });
+
+  /// Her own reactions: `<chat>/<message>` and what she set there.
+  final List<(String, String)> reacted = [];
+
+  /// Somebody's reactions on message [msg] of [chat] are now [emojis].
+  void reactIn(int chat, int msg, int id, String first, List<String> emojis) => _push({
+        'message_reaction': {
+          'chat': {'id': chat, 'type': 'supergroup', 'title': 'x'},
+          'message_id': msg,
+          'user': {'id': id, 'is_bot': false, 'first_name': first},
+          'date': 1797666700,
+          'old_reaction': <Object?>[],
+          'new_reaction': [for (final e in emojis) {'type': 'emoji', 'emoji': e}],
         },
       });
 
@@ -631,6 +649,44 @@ void main() {
     }));
     await until(() => tg.sent.length > before + 3, 'the answer to Telegram words');
     expect(tg.sentHow.last.replyTo, '$firstId');
+    // A like on Telegram, whatever the emoji, is that person's like here,
+    // once; the last reaction taken back takes it back.
+    List<XprsPacket> likes() =>
+        [for (final p in carried) if (p.type == 'reaction') p];
+    tg.reactIn(chat, firstId, 512345679, 'Rui', ['\u{1F525}']);
+    await until(() => likes().length == 1, 'the fire carried as a like');
+    expect(likes().last['f'], 'TG512345679');
+    expect(likes().last['d'], x5);
+    expect(likes().last['r'], xprsIdentifier(w));
+    expect(likes().last['add'], 'like');
+    expect(likes().last['via'], karma.callsign);
+    tg.reactIn(chat, firstId, 512345679, 'Rui', ['\u{1F44D}']);
+    tg.reactIn(chat, firstId, 512345679, 'Rui', []);
+    await until(() => likes().length == 2, 'the like taken back');
+    expect(likes().last['remove'], 'like');
+    // Telegram's own likes never come back to it.
+    expect(tg.reacted, isEmpty);
+
+    // A like on XPRS is hers on Telegram, for as long as somebody has it.
+    void like(String who, String id, {bool on = true}) =>
+        WappEventBroker.instance.publish('test', 'xprs.reaction', jsonEncode({
+          'id': 'e$who$on', 'type': 'reaction', 'from': who, 'to': x5,
+          'packet': {'t': 'reaction', 'f': who, 'd': x5, 'r': id, on ? 'add' : 'remove': 'like'},
+        }));
+    const heart = '[{"type":"emoji","emoji":"\u2764"}]';
+    like('X1EVE0', xprsIdentifier(w));
+    await until(() => tg.reacted.length == 1, 'the like on Telegram');
+    expect(tg.reacted.last, ('$chat/$firstId', heart));
+    like('X1BEA0', xprsIdentifier(w));
+    like('X1EVE0', xprsIdentifier(w), on: false);
+    like('X1BEA0', xprsIdentifier(w), on: false);
+    await until(() => tg.reacted.length == 2, 'taken back with the last one');
+    expect(tg.reacted.last, ('$chat/$firstId', '[]'));
+    // One she wrote there from XPRS.
+    like('X1EVE0', 'a1b2c3');
+    await until(() => tg.reacted.length == 3, 'the like of an XPRS post');
+    expect(tg.reacted.last, ('$chat/$hers', heart));
+
     // Handed again (the server replays a group when it starts): said once.
     final onceBefore = tg.sent.length;
     WappEventBroker.instance.publish('test', 'xprs.message', jsonEncode({
@@ -836,6 +892,24 @@ void main() {
     // A group she does not bridge.
     tg.write(600700800, 'bea', '/ztopics -100999\n5 Other');
     await until(() => said(600700800).contains('do not bridge'), 'not bridged');
+
+    // Another group she is put into by Ana, whose account is linked: Ana is
+    // let into its X5 at once, before anybody writes a word in it.
+    tg.addedTo(-1006022650999, 'Ana own group', by: 512345678);
+    await until(() => XprsGroups.instance.statingGroup('telegram', 'TG6022650999H') != null, 'the second group');
+    final own = XprsGroups.instance.statingGroup('telegram', 'TG6022650999H')!;
+    await until(() => XprsGroups.instance.namingGroups('X1ANA0').contains(own),
+        'who added her invited');
+
+    // Ana's account is linked. Her like on XPRS is Karma's on Telegram until
+    // her own reaction is there, and is not carried a second time.
+    final linkedLikes = likes().length, atThree = tg.reacted.length;
+    like('X1ANA0', xprsIdentifier(w));
+    await until(() => tg.reacted.length == atThree + 1, 'the like for Ana');
+    tg.reactIn(chat, firstId, 512345678, 'Ana', ['\u2764']);
+    await until(() => tg.reacted.length == atThree + 2, 'hers gone, Ana has her own');
+    expect(tg.reacted.last, ('$chat/$firstId', '[]'));
+    expect(likes().length, linkedLikes);
 
     // Messages XPRS does not have (said before she came): a member names
     // their numbers (cmd:zsync), she fetches each from Telegram through her

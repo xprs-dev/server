@@ -256,8 +256,12 @@ class _BotEngine extends WasmHost {
         (int p, int n) {
           final t = readStr(p, n);
           // Its own packets, and the posts of the groups it reads
-          // (watch_groups).
-          if (t != XprsBots.topic && t != 'xprs.message') return -1;
+          // (watch_groups), with the likes on them (watch_likes).
+          if (t != XprsBots.topic &&
+              t != 'xprs.message' &&
+              t != 'xprs.reaction') {
+            return -1;
+          }
           return WappEventBroker.instance.subscribe(engineId, t);
         },
         params: [i32, i32], results: [i32],
