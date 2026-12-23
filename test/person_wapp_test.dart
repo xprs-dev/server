@@ -329,7 +329,10 @@ void main() {
       'first folder', () async {
     await a.type('msg ${ben.call} are you there');
     await settle();
-    expect(b.seen, contains('${anna.call} wrote to you. Type msg ${anna.call}'));
+    XprsPersons.instance.offer(XprsPacket.parse(aired.last)!, bearer: 'lan'); // once more
+    await settle();
+    expect('wrote to you'.allMatches(b.seenAll).length, 1);
+    expect(b.seenAll, contains('${anna.call} wrote to you. Type msg ${anna.call}'));
     expect(await b.type('msg ${anna.call}'), contains('are you there'));
     final c = Desk(eve, api);
     addTearDown(c.home.close);
