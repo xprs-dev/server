@@ -306,7 +306,22 @@ void main() {
     expect(XprsPacket.parse(aired.last)!['d'], 'PORTUGAL');
     // Ben finds it too, goes in and reads.
     await b.type('cd chat');
-    await b.type('open #PORTUGAL');
+    final into = await b.type('open #PORTUGAL');
+    expect(into, contains('hello group'));
+    expect('hello group'.allMatches(into).length, 1, reason: 'history is not news as well');
+    // Anna comes back another time: her own words are there too.
+    a.home.close();
+    a = Desk(anna, api, nowMs: () => clock);
+    expect(await a.type('open #portugal'), contains('hello group'));
+    expect(b.home.sh.path, '/chat/#PORTUGAL');
+    // Lost and opened again: in the same group.
+    for (final p in ModuleProcess.all.toList()) {
+      Process.killPid(p.pid, ProcessSignal.sigkill);
+    }
+    for (var i = 0; i < 100 && !b.seenAll.contains('works again'); i++) {
+      await settle();
+    }
+    expect(b.home.sh.path, '/chat/#PORTUGAL');
     expect(await b.type('ls'), contains('hello group'));
   });
 
