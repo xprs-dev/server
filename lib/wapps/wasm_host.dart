@@ -1,0 +1,264 @@
+/*
+ * WasmHost -- a WebAssembly module of XPRS running on the server: its memory,
+ * its inbox and events, its clockless wake-ups, its fuel, and the host calls
+ * every one of them has. What it may do beyond that is its own list
+ * ([imports]): a bot's (bots/bot_host.dart) or that of a wapp somebody uses in
+ * the terminal (person_wapp.dart).
+ */
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:wasm_run/wasm_run.dart';
+import 'package:xprs_core/src/services/log_service.dart';
+import 'package:xprs_core/src/storage/store_db.dart';
+
+abstract class WasmHost {
+  /// The budget of a call into it, as the app gives (bot_runner.dart).
+  static const int fuelPerCall = 200000000;
+
+  /// What its lines in the log begin with.
+  String get label;
+
+  /// The host calls of its kind, beside the ones here.
+  List<WasmImport> imports();
+
+  /// The database behind handle [h] for [sql]; null refuses it.
+  ZxSqlDb? dbOf(int h, String sql);
+
+  /// Its key-value pairs changed.
+  void kvChanged() {}
+
+  /// Events for it: (topic, data).
+  final Queue<(String, String)> events = Queue();
+
+  WasmInstance? _instance;
+  WasmMemory? _memory;
+  final List<String> inbox = [];
+  final Map<String, Uint8List> kv = {};
+  final Random random = Random.secure();
+  int _inModule = 0;
+  bool _wakeLater = false;
+  bool disposed = false;
+
+  // ── calls into the module ──────────────────────────────────────────────
+
+  void send(Map<String, Object?> msg) {
+    inbox.add(jsonEncode(msg));
+    wake();
+  }
+
+  /// Wake the module for what waits for it. From inside one of its own
+  /// calls, once that call returned (the runtime holds its lock).
+  void wake() {
+    if (disposed) return;
+    if (_inModule > 0) {
+      if (_wakeLater) return;
+      _wakeLater = true;
+      scheduleMicrotask(() {
+        _wakeLater = false;
+        wake();
+      });
+      return;
+    }
+    run('module_handle_event');
+  }
+
+  void run(String export) {
+    final i = _instance;
+    if (i == null || disposed) return;
+    final f = i.getFunction(export);
+    if (f == null) return;
+    final fuel = i.fuel();
+    if (fuel != null) {
+      final left = fuel.fuelAdded() - fuel.fuelConsumed();
+      if (left < fuelPerCall) {
+        fuel.addFuel(fuelPerCall - left);
+      }
+    }
+    _inModule++;
+    try {
+      f.call([]);
+    } catch (e) {
+      LogService.instance.add('$label: $export failed: $e');
+    } finally {
+      _inModule--;
+    }
+  }
+
+  void dispose() {
+    disposed = true;
+    _instance = null;
+    _memory = null;
+  }
+
+  // ── memory ─────────────────────────────────────────────────────────────
+
+  Uint8List get mem => _memory!.view;
+
+  String readStr(int ptr, int len) =>
+      len <= 0 ? '' : utf8.decode(mem.sublist(ptr, ptr + len), allowMalformed: true);
+
+  Uint8List readBytes(int ptr, int len) =>
+      Uint8List.fromList(mem.sublist(ptr, ptr + len));
+
+  int writeBytes(int ptr, int cap, List<int> b) {
+    final n = b.length < cap ? b.length : cap;
+    mem.setRange(ptr, ptr + n, b);
+    return n;
+  }
+
+  int writeStr(int ptr, int cap, String s) => writeBytes(ptr, cap, utf8.encode(s));
+
+
+  static Future<WasmModule> compile(Uint8List wasm) => compileWasmModule(
+        wasm,
+        config: const ModuleConfig(consumeFuel: true),
+      );
+
+  Future<void> loadModule(WasmModule module) async {
+    final b = module.builder();
+    for (final imp in [..._common(), ...imports(), ...wasi()]) {
+      try {
+        b.addImports([imp]);
+      } catch (_) {
+        // The module does not use it.
+      }
+    }
+    _instance = await b.build();
+    _memory = _instance!.exports['memory'] as WasmMemory?;
+  }
+
+  List<WasmImport> _common() {
+    const i32 = ValueTy.i32;
+    return [
+      WasmImport('hal', 'log', WasmFunction.voidReturn(
+        (int level, int p, int n) =>
+            LogService.instance.add('$label: ${readStr(p, n)}'),
+        params: [i32, i32, i32],
+      )),
+      WasmImport('hal', 'kv_get', WasmFunction(
+        (int kp, int kn, int vp, int vn) {
+          final v = kv[readStr(kp, kn)];
+          return v == null ? 0 : writeBytes(vp, vn, v);
+        },
+        params: [i32, i32, i32, i32], results: [i32],
+      )),
+      WasmImport('hal', 'kv_set', WasmFunction(
+        (int kp, int kn, int vp, int vn) {
+          kv[readStr(kp, kn)] = readBytes(vp, vn);
+          kvChanged();
+          return 0;
+        },
+        params: [i32, i32, i32, i32], results: [i32],
+      )),
+      WasmImport('hal', 'msg_recv', WasmFunction(
+        (int p, int n) => inbox.isEmpty ? 0 : writeStr(p, n, inbox.removeAt(0)),
+        params: [i32, i32], results: [i32],
+      )),
+      WasmImport('hal', 'event_available', WasmFunction(
+        () => events.isEmpty ? 0 : utf8.encode(events.first.$2).length,
+        params: [], results: [i32],
+      )),
+      WasmImport('hal', 'event_recv', WasmFunction(
+        (int tp, int tn, int dp, int dn) {
+          if (events.isEmpty) return 0;
+          final (topic, data) = events.removeFirst();
+          final tw = writeStr(tp, tn - 1, topic);
+          mem[tp + tw] = 0;
+          final dw = writeStr(dp, dn - 1, data);
+          mem[dp + dw] = 0;
+          return dw;
+        },
+        params: [i32, i32, i32, i32], results: [i32],
+      )),
+      WasmImport('hal', 'db_exec', WasmFunction(
+        (int h, int sp, int sn, int pp, int pn) {
+          final sql = readStr(sp, sn);
+          final db = dbOf(h, sql);
+          if (db == null) return -1;
+          try {
+            db.execute(sql, params(pp, pn));
+            return 0;
+          } catch (_) {
+            return -1;
+          }
+        },
+        params: [i32, i32, i32, i32, i32], results: [i32],
+      )),
+      WasmImport('hal', 'db_query', WasmFunction(
+        (int h, int sp, int sn, int pp, int pn, int op, int oc) {
+          final sql = readStr(sp, sn);
+          final db = dbOf(h, sql);
+          if (oc <= 0 || db == null) return -1;
+          try {
+            final rs = db.select(sql, params(pp, pn));
+            final cols = rs.columnNames;
+            final rows = [
+              for (final r in rs) {for (final c in cols) c: r[c]}
+            ];
+            final bytes = utf8.encode(jsonEncode(rows));
+            if (bytes.length > oc) return -2;
+            return writeBytes(op, oc, bytes);
+          } catch (_) {
+            return -1;
+          }
+        },
+        params: [i32, i32, i32, i32, i32, i32, i32], results: [i32],
+      )),
+      WasmImport('hal', 'crypto_random', WasmFunction(
+        (int p, int n) {
+          if (n <= 0) return 0;
+          return writeBytes(p, n, [for (var i = 0; i < n; i++) random.nextInt(256)]);
+        },
+        params: [i32, i32], results: [i32],
+      )),
+    ];
+  }
+
+  List<Object?> params(int p, int n) {
+    if (n <= 0) return const [];
+    try {
+      final v = jsonDecode(readStr(p, n));
+      return v is List ? v : const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  List<WasmImport> wasi() {
+    const i32 = ValueTy.i32, i64 = ValueTy.i64;
+    WasmFunction stub(List<ValueTy> params, int r) => WasmFunction(
+        ([Object? a, Object? b, Object? c, Object? d]) => r,
+        params: params,
+        results: [i32]);
+    WasmImport w(String n, List<ValueTy> params, int r) =>
+        WasmImport('wasi_snapshot_preview1', n, stub(params, r));
+    return [
+      WasmImport('wasi_snapshot_preview1', 'random_get', WasmFunction(
+        (int p, int n) {
+          writeBytes(p, n, [for (var i = 0; i < n; i++) random.nextInt(256)]);
+          return 0;
+        },
+        params: [i32, i32], results: [i32],
+      )),
+      w('args_get', [i32, i32], 0),
+      w('args_sizes_get', [i32, i32], 0),
+      w('environ_get', [i32, i32], 0),
+      w('environ_sizes_get', [i32, i32], 0),
+      w('clock_time_get', [i32, i64, i32], 0),
+      w('fd_close', [i32], 0),
+      w('fd_write', [i32, i32, i32, i32], 0),
+      w('fd_read', [i32, i32, i32, i32], 0),
+      w('fd_seek', [i32, i64, i32, i32], 29),
+      w('fd_fdstat_get', [i32, i32], 0),
+      w('fd_prestat_get', [i32, i32], 8),
+      w('fd_prestat_dir_name', [i32, i32, i32], 8),
+      w('poll_oneoff', [i32, i32, i32, i32], 0),
+      WasmImport('wasi_snapshot_preview1', 'proc_exit',
+          WasmFunction.voidReturn((int _) {}, params: [i32])),
+    ];
+  }
+}

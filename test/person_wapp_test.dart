@@ -1,0 +1,330 @@
+/// The Chat of the app, unchanged, used from a terminal on a server by two
+/// people at once: what one says the other reads, and nobody reads more.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:hex/hex.dart';
+import 'package:reticulum/reticulum.dart';
+import 'package:test/test.dart';
+import 'package:xprs_core/src/services/people/xprs_persons.dart';
+import 'package:xprs_core/src/services/reticulum/rns_service.dart';
+import 'package:xprs_core/src/services/terminal/term_line.dart';
+import 'package:xprs_core/src/services/terminal/term_shell.dart';
+import 'package:xprs_core/src/services/terminal/xprs_home.dart';
+import 'package:xprs_core/src/services/web_chat_api.dart';
+import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
+import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
+import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
+import 'package:xprs_server/wapps/embedded_wapps.dart';
+import 'package:xprs_server/wapps/person_wapp.dart';
+
+class Person {
+  Person() {
+    final k = NostrKeyGenerator.generateKeyPair(
+        callsignLength: NostrCrypto.kDefaultCallsignLength);
+    call = k.callsign;
+    key = BigInt.parse(NostrCrypto.decodeNsec(k.nsec), radix: 16);
+    pub = Uint8List.fromList(HEX.decode(NostrCrypto.decodeNpub(k.npub)));
+  }
+  late final String call;
+  late final BigInt key;
+  late final Uint8List pub;
+}
+
+/// A person at a terminal: types lines, reads what came out since.
+class Desk {
+  Desk(this.who, WebChatApi api, {int Function()? nowMs}) {
+    me = XprsPerson(who.call, who.key, api: api, nowMs: nowMs);
+    home = XprsHome(me, ServerWapps.instance.offers);
+    home.sh = TermShell(
+        user: who.call,
+        host: 'x3test',
+        tree: home,
+        out: _out.write,
+        exit: () {},
+        entered: home.entered);
+    home.start();
+    home.sh.line.start();
+  }
+  final Person who;
+  late final XprsPerson me;
+  late final XprsHome home;
+  final _out = StringBuffer();
+
+  String get seen {
+    final s = '$_out'.replaceAll(RegExp(r'\x1b\[[0-9;]*[A-Za-z]'), '');
+    _out.clear();
+    return s;
+  }
+
+  Future<TermCompletion> tab(String s) async =>
+      (await home.sh.completeAt(s, s.length))!;
+
+  Future<String> type(String line) async {
+    seen;
+    await home.sh.run(line);
+    await settle();
+    return seen;
+  }
+}
+
+Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
+
+void main() {
+  late Person anna, ben, eve;
+  late WebChatApi api;
+  late List<String> aired;
+  late Desk a, b;
+  late Directory dir;
+  var clock = 0;
+
+  setUp(() {
+    XprsPerson.debugForgetPace();
+    clock = DateTime.now().millisecondsSinceEpoch;
+    anna = Person();
+    ben = Person();
+    eve = Person();
+    aired = [];
+    dir = Directory.systemTemp.createTempSync('person_wapp_');
+    XprsArchive.instance.init('${dir.path}/archive.zx');
+    XprsArchive.instance.keyResolver = (c) => {
+          for (final p in [anna, ben, eve]) p.call: p.pub
+        }[c.toUpperCase()];
+    for (final p in [anna, ben, eve]) {
+      RnsService.instance.recordCallsignPubkey(p.call, HEX.encode(p.pub));
+    }
+    api = WebChatApi(
+        publicRows: archivePublicRows,
+        held: (_) => 0,
+        receive: (w) {
+          aired.add(w);
+          final p = XprsPacket.parse(w)!;
+          XprsArchive.instance.admit(p, bearer: 'internet');
+          XprsPersons.instance.offer(p, bearer: 'internet');
+        },
+        mayAir: (_) => true,
+        selfCallsign: () => 'X3TEST',
+        keyOf: (c) => XprsArchive.instance.keyResolver!(c),
+        appPath: () => null);
+    a = Desk(anna, api, nowMs: () => clock);
+    b = Desk(ben, api, nowMs: () => clock);
+  });
+  tearDown(() {
+    a.home.close();
+    b.home.close();
+    XprsArchive.instance.close();
+    dir.deleteSync(recursive: true);
+  });
+
+  test('the module is the one the app ships, byte for byte', () {
+    final app = File('../app/assets/wapps/chat.wapp');
+    if (!app.existsSync()) return markTestSkipped('no app beside the server');
+    List<int> wasm(List<int> zip) =>
+        ZipDecoder().decodeBytes(zip).findFile('app.wasm')!.content as List<int>;
+    expect(wasm(embeddedWapp('chat')!), wasm(app.readAsBytesSync()));
+  });
+
+  test('its rooms are folders; one says something, the other sees it at once '
+      'and answers', () async {
+    expect(await a.type('ls'), allOf(contains('chat/'), contains('settings/')));
+    expect(await a.type('ls chat'), contains("'Global chat'/"));
+    await a.type('cd chat/global');
+    expect(a.home.sh.path, '/chat/Global chat');
+    await b.type('cd chat/global');
+    b.seen;
+    final said = await a.type("say it is 5 o'clock, \"isn't\" it?");
+    expect(said, contains("it is 5 o'clock, \"isn't\" it?"));
+    final p = XprsPacket.parse(aired.last)!;
+    expect(p['f'], anna.call);
+    expect(xprsVerify(p, anna.pub), XprsSigState.verified);
+    final live = b.seen;
+    expect(live, contains("${anna.call}: it is 5 o'clock"));
+    // By when it was said, found with Tab.
+    final at = (await b.tab('reply ')).options.single;
+    expect(at, matches(RegExp(r'^\d\d:\d\d:\d\d$')));
+    expect(live, contains('$at  ${anna.call}'));
+    expect(await b.type('reply $at yes'), contains('to ${anna.call} $at: yes'));
+    expect(a.seen, contains('yes'));
+    expect(await b.type('read'), allOf(contains("o'clock"), contains('yes')));
+    b.seen;
+    final his = (await a.tab('like ')).options.last;
+    await a.type('like $his');
+    expect(b.seen, contains('${anna.call} likes ${ben.call}'));
+  });
+
+  test('one message a minute, kept over a new login', () async {
+    await a.type('cd chat/global');
+    await a.type('say one');
+    final n = aired.length;
+    expect(await a.type('say two'), contains('One message a minute'));
+    a.home.close();
+    a = Desk(anna, api, nowMs: () => clock);
+    await a.type('cd chat/global');
+    expect(await a.type('say two'), contains('One message a minute'));
+    expect(aired, hasLength(n));
+    clock += 60000;
+    await a.type('say two');
+    expect(aired, hasLength(n + 1));
+  });
+
+  test('a private message is sealed, opened by the two of them, and read by '
+      'nobody else here', () async {
+    final e = Desk(eve, api);
+    addTearDown(e.home.close);
+    await e.type('cd chat');
+    await b.type('cd chat');
+    await a.type('cd chat');
+    await a.type('open ${ben.call}');
+    expect(a.home.sh.path, '/chat/${ben.call}');
+    expect(await a.type('say for your eyes'), contains('for your eyes'));
+    final p = XprsPacket.parse(aired.last)!;
+    expect(p.has('x'), isTrue);
+    expect(aired.last, isNot(contains('eyes')));
+    await settle();
+    expect(b.seen, contains('wrote to you'));
+    await b.type('cd ${anna.call}');
+    expect(await b.type('read'), contains('for your eyes'));
+    expect(e.seen, isNot(contains(anna.call)));
+    expect(jsonEncode(e.me.history('{"limit":200}')), isNot(contains(ben.call)));
+
+    // Gone with the session, and back from the mail held here.
+    b.home.close();
+    b = Desk(ben, api);
+    await b.type('cd chat/${anna.call}');
+    expect(await b.type('read'), contains('for your eyes'));
+  });
+
+  test('writing line after line; words held back stay on the line', () async {
+    await a.type('cd chat/global');
+    await b.type('cd chat/global');
+    a.seen;
+    void keys(String k) => a.home.sh.line.feed(Uint8List.fromList(utf8.encode(k)));
+    keys('say\r');
+    await settle();
+    keys('first\r');
+    await settle();
+    keys('second\r');
+    await settle();
+    expect(b.seen, allOf(contains('first'), isNot(contains('second'))));
+    expect(a.seen, contains('One message a minute'));
+    expect(a.home.sh.line.line, 'second');
+    clock += 60000;
+    keys('\r');
+    await settle();
+    expect(b.seen, contains('second'));
+    keys('\r');
+    await settle();
+    keys('pwd\r');
+    await settle();
+    expect(a.seen, contains('/chat/Global chat'));
+  });
+
+  test('Tab knows the rooms, the actions and the options of a wapp', () async {
+    await a.type('cd chat');
+    Future<List<String>> tab(String s) async => (await a.tab(s)).options;
+    expect(await tab('cd glo'), ["'Global chat'/"]);
+    expect(await tab('do new'), contains('newgroup'));
+    expect(await tab('open #gl'), ['#GLOBAL']);
+    expect(await tab('open x1'), isEmpty);
+    expect(await tab('do newg'), ['newgroup']);
+    expect(await tab('set settings/chan'), ['settings/chan_local']);
+    expect(await tab('set settings/chan_local o'), ['off', 'on']);
+    expect(await tab('sa'), ['say']);
+  });
+
+  test('a message is named by its time: today, another day, and two in one '
+      'second', () async {
+    final now = DateTime.now();
+    String wire(DateTime t) => t.toUtc().toIso8601String().substring(0, 19).replaceFirst('T', '_');
+    String two(int v) => '$v'.padLeft(2, '0');
+    String day(DateTime t) => '${t.year}-${two(t.month)}-${two(t.day)}';
+    String time(DateTime t) => '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
+    // Noon of yesterday, and a moment ago (never before midnight).
+    final old = DateTime(now.year, now.month, now.day - 1, 12, 34, 56);
+    final late_ = now.subtract(Duration(seconds: now.hour + now.minute == 0 ? 0 : 50));
+    void said(Person p, DateTime t, String words) => XprsArchive.instance.admit(
+        xprsSign(XprsPacket.of({'t': 'message', 'f': p.call, 'ts': wire(t), 'm': words}), p.key),
+        bearer: 'internet');
+    said(eve, old, 'yesterday at noon');
+    said(ben, late_, 'from ben');
+    said(eve, late_, 'from eve');
+    await XprsArchive.instance.flushNow();
+    await a.type('cd chat/global');
+
+    var t = await a.tab('like ${day(old).substring(0, 9)}');
+    expect(t.options, contains('${day(old)} 12:34:56'));
+    expect(t.labels['${day(old)} 12:34:56'], contains('yesterday at noon'));
+    t = await a.tab('like ${time(late_).substring(0, 5)}');
+    expect(t.options.toSet(), {'${time(late_)} ${ben.call}', '${time(late_)} ${eve.call}'});
+
+    expect(await a.type('like ${time(late_)}'), contains('Several match'));
+    await a.type('like ${time(late_)} ${eve.call.toLowerCase()}');
+    expect(XprsPacket.parse(aired.last)!['add'], 'like');
+    await a.type('reply ${day(old)} 12:34:56 I saw it');
+    final p = XprsPacket.parse(aired.last)!;
+    expect(p['m'], 'I saw it');
+    expect(p['r'], hasLength(6));
+    expect(await a.type('like 00:00'), anyOf(contains('Nobody said'), contains('Several')));
+    expect(await a.type('like it'), contains('Name it by its time'));
+    clock += 60000;
+    expect(await a.type('edit ${time(late_)} mine now'), contains('You said nothing'));
+  });
+
+  test('nothing a wapp puts in its message makes it somebody else speaking',
+      () async {
+    for (final k in ['as', 'f', 'from', 'self', 'call', 'key']) {
+      XprsPerson.debugForgetPace();
+      final r = a.me.post({
+        'scope': 'global', 'text': 'hello', //
+        k: k == 'as' ? {'call': ben.call, 'key': '1'} : ben.call,
+      });
+      expect(r.ok, isTrue);
+      await settle();
+      final p = XprsPacket.parse(aired.last)!;
+      expect(p['f'], anna.call, reason: k);
+      expect(xprsVerify(p, anna.pub), XprsSigState.verified);
+    }
+  });
+
+  test('what a stranger writes cannot steer the terminal', () async {
+    await a.type('cd chat/global');
+    final evil = xprsSign(
+        XprsPacket.of({
+          't': 'message', 'f': eve.call, 'ts': '2612230901', //
+          'm': 'hi \x1b]0;owned\x07\x1b[2J\u202e there',
+        }),
+        eve.key);
+    XprsPersons.instance.offer(evil, bearer: 'internet');
+    await settle();
+    expect('${a._out}', isNot(contains('\x1b]0')));
+    expect('${a._out}', isNot(contains('\x1b[2J')));
+    expect('${a._out}', isNot(contains('\u202e')));
+  });
+
+  test('settings: a name, signed', () async {
+    expect(await a.type('set settings/name Anna Maria'), contains('Saved.'));
+    final p = XprsPacket.parse(aired.last)!;
+    expect(p['nick'], 'Anna-Maria');
+    expect(xprsVerify(p, anna.pub), XprsSigState.verified);
+    expect(await a.type('cat settings/callsign'), contains(anna.call));
+    expect(await a.type('set settings/callsign X1AAAA'), contains('Not saved'));
+  });
+
+  test('a package put in the folder is a wapp more; taken away, one less', () async {
+    final d = Directory.systemTemp.createTempSync('wapps_');
+    addTearDown(() {
+      ServerWapps.instance.folder = null;
+      d.deleteSync(recursive: true);
+    });
+    ServerWapps.instance.folder = d;
+    final f = File('${d.path}/second-1.0.0.wapp')..writeAsBytesSync(embeddedWapp('chat')!);
+    File('${d.path}/broken.wapp').writeAsStringSync('nothing');
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'second']);
+    f.deleteSync();
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat']);
+  });
+}

@@ -118,6 +118,10 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=true
 MemoryMax=1G
+# A person may log in with their private key itself: it is in memory only, so
+# this memory is never swapped to disk nor written out by a crash.
+MemorySwapMax=0
+LimitCORE=0
 ''' : ''}Restart=on-failure
 RestartSec=5
 

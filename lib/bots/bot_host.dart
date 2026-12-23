@@ -22,7 +22,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:wasm_run/wasm_run.dart';
@@ -34,6 +33,9 @@ import 'package:xprs_core/src/services/xprs/xprs_bot_groups.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_presence.dart' show xprsNetworkOf;
+import 'package:xprs_core/src/storage/store_db.dart' show ZxSqlDb;
+
+import '../wapps/wasm_host.dart';
 
 /// The runner word the server writes on the bots it runs.
 const String kServerRunner = 'server';
@@ -41,9 +43,6 @@ const String kServerRunner = 'server';
 class ServerBots {
   ServerBots._();
   static final ServerBots instance = ServerBots._();
-
-  /// The same budget the app gives a call into a bot (bot_runner.dart).
-  static const int fuelPerCall = 200000000;
 
   final Map<String, _BotEngine> _running = {};
   Timer? _minute;
@@ -151,101 +150,44 @@ class _Http {
 }
 
 /// One bot's module and the state its calls keep.
-class _BotEngine {
+class _BotEngine extends WasmHost {
   _BotEngine(this.call, this.archive) : engineId = 'bot-$call' {
-    WappEventBroker.instance.registerEngine(engineId, onEvent: wake);
+    WappEventBroker.instance.registerEngine(engineId, onEvent: () {
+      while (true) {
+        final ev = WappEventBroker.instance.recv(engineId);
+        if (ev == null) break;
+        events.add((ev.topic, ev.data));
+      }
+      wake();
+    });
     _loadKv();
+  }
+
+  @override
+  String get label => 'bot $call';
+
+  // Its database is its own store; what the host keeps there is refused.
+  @override
+  ZxSqlDb? dbOf(int h, String sql) =>
+      XprsBotArchive.touchesHost(sql) ? null : archive.db;
+
+  @override
+  void dispose() {
+    super.dispose();
+    WappEventBroker.instance.unregisterEngine(engineId);
   }
 
   final String call;
   final XprsBotArchive archive;
   final String engineId;
 
-  WasmInstance? _instance;
-  WasmMemory? _memory;
-  final List<String> _inbox = [];
-  final Map<String, Uint8List> _kv = {};
-  final Map<int, _Http> _http = {};
-  int _nextHttp = 1;
-  final Random _random = Random.secure();
-  int _inModule = 0;
-  bool _wakeLater = false;
-  bool _disposed = false;
-
   /// The most a web answer keeps (bot.h reads at most 16 KB of it).
   static const int _bodyMax = 1 << 20;
 
+  final Map<int, _Http> _http = {};
+  int _nextHttp = 1;
+
   ProfileStorage get _files => archive.files;
-
-  // ── calls into the module ──────────────────────────────────────────────
-
-  void send(Map<String, Object?> msg) {
-    _inbox.add(jsonEncode(msg));
-    wake();
-  }
-
-  /// Wake the module for what waits for it. From inside one of its own
-  /// calls, once that call returned (the runtime holds its lock).
-  void wake() {
-    if (_disposed) return;
-    if (_inModule > 0) {
-      if (_wakeLater) return;
-      _wakeLater = true;
-      scheduleMicrotask(() {
-        _wakeLater = false;
-        wake();
-      });
-      return;
-    }
-    run('module_handle_event');
-  }
-
-  void run(String export) {
-    final i = _instance;
-    if (i == null || _disposed) return;
-    final f = i.getFunction(export);
-    if (f == null) return;
-    final fuel = i.fuel();
-    if (fuel != null) {
-      final left = fuel.fuelAdded() - fuel.fuelConsumed();
-      if (left < ServerBots.fuelPerCall) {
-        fuel.addFuel(ServerBots.fuelPerCall - left);
-      }
-    }
-    _inModule++;
-    try {
-      f.call([]);
-    } catch (e) {
-      LogService.instance.add('bots: $call $export failed: $e');
-    } finally {
-      _inModule--;
-    }
-  }
-
-  void dispose() {
-    _disposed = true;
-    WappEventBroker.instance.unregisterEngine(engineId);
-    _instance = null;
-    _memory = null;
-  }
-
-  // ── memory ─────────────────────────────────────────────────────────────
-
-  Uint8List get _mem => _memory!.view;
-
-  String _readStr(int ptr, int len) =>
-      len <= 0 ? '' : utf8.decode(_mem.sublist(ptr, ptr + len), allowMalformed: true);
-
-  Uint8List _readBytes(int ptr, int len) =>
-      Uint8List.fromList(_mem.sublist(ptr, ptr + len));
-
-  int _writeBytes(int ptr, int cap, List<int> b) {
-    final n = b.length < cap ? b.length : cap;
-    _mem.setRange(ptr, ptr + n, b);
-    return n;
-  }
-
-  int _writeStr(int ptr, int cap, String s) => _writeBytes(ptr, cap, utf8.encode(s));
 
   // ── kv, in the archive files (kv.json, as the app keeps it) ────────────
 
@@ -255,14 +197,15 @@ class _BotEngine {
     try {
       final m = jsonDecode(utf8.decode(b)) as Map<String, dynamic>;
       for (final e in m.entries) {
-        _kv[e.key] = Uint8List.fromList((e.value as String).codeUnits);
+        kv[e.key] = Uint8List.fromList((e.value as String).codeUnits);
       }
     } catch (_) {}
   }
 
-  void _saveKv() {
+  @override
+  void kvChanged() {
     _files.writeStringSync('kv.json', jsonEncode({
-      for (final e in _kv.entries) e.key: String.fromCharCodes(e.value),
+      for (final e in kv.entries) e.key: String.fromCharCodes(e.value),
     }));
   }
 
@@ -293,51 +236,25 @@ class _BotEngine {
       client.close(force: true);
       s.done = true;
     }
-    if (!_disposed) send({'type': 'http.done', 'id': h});
+    if (!disposed) send({'type': 'http.done', 'id': h});
   }
 
   // ── the imports ────────────────────────────────────────────────────────
 
-  Future<void> load(Uint8List wasm) async {
-    final module = await compileWasmModule(
-      wasm,
-      config: const ModuleConfig(consumeFuel: true),
-    );
-    final b = module.builder();
-    const i32 = ValueTy.i32;
+  Future<void> load(Uint8List wasm) async =>
+      loadModule(await WasmHost.compile(wasm));
 
-    final imports = <WasmImport>[
-      WasmImport('hal', 'log', WasmFunction.voidReturn(
-        (int level, int p, int n) =>
-            LogService.instance.add('bot $call: ${_readStr(p, n)}'),
-        params: [i32, i32, i32],
-      )),
-      WasmImport('hal', 'kv_get', WasmFunction(
-        (int kp, int kn, int vp, int vn) {
-          final v = _kv[_readStr(kp, kn)];
-          return v == null ? 0 : _writeBytes(vp, vn, v);
-        },
-        params: [i32, i32, i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'kv_set', WasmFunction(
-        (int kp, int kn, int vp, int vn) {
-          _kv[_readStr(kp, kn)] = _readBytes(vp, vn);
-          _saveKv();
-          return 0;
-        },
-        params: [i32, i32, i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'msg_recv', WasmFunction(
-        (int p, int n) => _inbox.isEmpty ? 0 : _writeStr(p, n, _inbox.removeAt(0)),
-        params: [i32, i32], results: [i32],
-      )),
+  @override
+  List<WasmImport> imports() {
+    const i32 = ValueTy.i32;
+    return [
       // The AI broker is the app's: a request sent here is not answered.
       WasmImport('hal', 'msg_send', WasmFunction.voidReturn(
         (int p, int n) {}, params: [i32, i32],
       )),
       WasmImport('hal', 'event_subscribe', WasmFunction(
         (int p, int n) {
-          final t = _readStr(p, n);
+          final t = readStr(p, n);
           // Its own packets, and the posts of the groups it reads
           // (watch_groups).
           if (t != XprsBots.topic && t != 'xprs.message') return -1;
@@ -345,69 +262,20 @@ class _BotEngine {
         },
         params: [i32, i32], results: [i32],
       )),
-      WasmImport('hal', 'event_available', WasmFunction(
-        () => WappEventBroker.instance.availableSize(engineId),
-        params: [], results: [i32],
-      )),
-      WasmImport('hal', 'event_recv', WasmFunction(
-        (int tp, int tn, int dp, int dn) {
-          final ev = WappEventBroker.instance.recv(engineId);
-          if (ev == null) return 0;
-          final tw = _writeStr(tp, tn - 1, ev.topic);
-          _mem[tp + tw] = 0;
-          final dw = _writeStr(dp, dn - 1, ev.data);
-          _mem[dp + dw] = 0;
-          return dw;
-        },
-        params: [i32, i32, i32, i32], results: [i32],
-      )),
-      // Its database is its own store; what the host keeps there is refused.
       WasmImport('hal', 'db_open', WasmFunction(
         (int p, int n) => 1, params: [i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'db_exec', WasmFunction(
-        (int h, int sp, int sn, int pp, int pn) {
-          final sql = _readStr(sp, sn);
-          if (XprsBotArchive.touchesHost(sql)) return -1;
-          try {
-            archive.db.execute(sql, _params(pp, pn));
-            return 0;
-          } catch (_) {
-            return -1;
-          }
-        },
-        params: [i32, i32, i32, i32, i32], results: [i32],
-      )),
-      WasmImport('hal', 'db_query', WasmFunction(
-        (int h, int sp, int sn, int pp, int pn, int op, int oc) {
-          final sql = _readStr(sp, sn);
-          if (oc <= 0 || XprsBotArchive.touchesHost(sql)) return -1;
-          try {
-            final rs = archive.db.select(sql, _params(pp, pn));
-            final cols = rs.columnNames;
-            final rows = [
-              for (final r in rs) {for (final c in cols) c: r[c]}
-            ];
-            final bytes = utf8.encode(jsonEncode(rows));
-            if (bytes.length > oc) return -2;
-            return _writeBytes(op, oc, bytes);
-          } catch (_) {
-            return -1;
-          }
-        },
-        params: [i32, i32, i32, i32, i32, i32, i32], results: [i32],
       )),
       WasmImport('hal', 'http_request2', WasmFunction(
         (int method, int up, int un, int hp, int hn, int bp, int bn, int tms) {
           final Uri uri;
           try {
-            uri = Uri.parse(_readStr(up, un));
+            uri = Uri.parse(readStr(up, un));
           } catch (_) {
             return -1;
           }
           if (!uri.hasScheme) return -1;
           final headers = <String, String>{};
-          for (final line in _readStr(hp, hn).split('\n')) {
+          for (final line in readStr(hp, hn).split('\n')) {
             final c = line.indexOf(':');
             if (c > 0) headers[line.substring(0, c).trim()] = line.substring(c + 1).trim();
           }
@@ -415,7 +283,7 @@ class _BotEngine {
           final s = _http[h] = _Http();
           final ms = tms <= 0 ? 30000 : tms.clamp(1000, 600000);
           unawaited(_fetch(h, s, method, uri, headers,
-              bn > 0 ? _readBytes(bp, bn) : null, Duration(milliseconds: ms)));
+              bn > 0 ? readBytes(bp, bn) : null, Duration(milliseconds: ms)));
           return h;
         },
         params: [i32, i32, i32, i32, i32, i32, i32, i32], results: [i32],
@@ -439,7 +307,7 @@ class _BotEngine {
           final left = s.body.length - s.read;
           if (left <= 0 || cap <= 0) return 0;
           final n = left < cap ? left : cap;
-          _mem.setRange(p, p + n, s.body, s.read);
+          mem.setRange(p, p + n, s.body, s.read);
           s.read += n;
           return n;
         },
@@ -451,20 +319,13 @@ class _BotEngine {
         },
         params: [i32],
       )),
-      WasmImport('hal', 'crypto_random', WasmFunction(
-        (int p, int n) {
-          if (n <= 0) return 0;
-          return _writeBytes(p, n, [for (var i = 0; i < n; i++) _random.nextInt(256)]);
-        },
-        params: [i32, i32], results: [i32],
-      )),
       // One wire the bot says: the core signs it with the bot key and
       // chooses how it travels. Only its own callsign may be in f:.
       WasmImport('hal', 'bot_say', WasmFunction(
         (int p, int n) {
           final XprsPacket pk;
           try {
-            final j = jsonDecode(_readStr(p, n));
+            final j = jsonDecode(readStr(p, n));
             if (j is! Map) return -1;
             pk = XprsPacket.of({
               for (final e in j.entries)
@@ -487,9 +348,9 @@ class _BotEngine {
       // xprsBotGroup): the JSON answer, or minus the size it needs.
       WasmImport('hal', 'bot_group', WasmFunction(
         (int p, int n, int o, int cap) {
-          final bytes = utf8.encode(xprsBotGroup(call, _readStr(p, n)));
+          final bytes = utf8.encode(xprsBotGroup(call, readStr(p, n)));
           if (bytes.length > cap) return -bytes.length;
-          return _writeBytes(o, cap, bytes);
+          return writeBytes(o, cap, bytes);
         },
         params: [i32, i32, i32, i32], results: [i32],
       )),
@@ -501,60 +362,6 @@ class _BotEngine {
       WasmImport('hal', 'xprs_send', WasmFunction(
         (int a, int b) => -1, params: [i32, i32], results: [i32],
       )),
-      ..._wasi(),
-    ];
-    for (final imp in imports) {
-      try {
-        b.addImports([imp]);
-      } catch (_) {
-        // The module does not use it.
-      }
-    }
-    _instance = await b.build();
-    _memory = _instance!.exports['memory'] as WasmMemory?;
-  }
-
-  List<Object?> _params(int p, int n) {
-    if (n <= 0) return const [];
-    try {
-      final v = jsonDecode(_readStr(p, n));
-      return v is List ? v : const [];
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  List<WasmImport> _wasi() {
-    const i32 = ValueTy.i32, i64 = ValueTy.i64;
-    WasmFunction stub(List<ValueTy> params, int r) => WasmFunction(
-        ([Object? a, Object? b, Object? c, Object? d]) => r,
-        params: params,
-        results: [i32]);
-    WasmImport w(String n, List<ValueTy> params, int r) =>
-        WasmImport('wasi_snapshot_preview1', n, stub(params, r));
-    return [
-      WasmImport('wasi_snapshot_preview1', 'random_get', WasmFunction(
-        (int p, int n) {
-          _writeBytes(p, n, [for (var i = 0; i < n; i++) _random.nextInt(256)]);
-          return 0;
-        },
-        params: [i32, i32], results: [i32],
-      )),
-      w('args_get', [i32, i32], 0),
-      w('args_sizes_get', [i32, i32], 0),
-      w('environ_get', [i32, i32], 0),
-      w('environ_sizes_get', [i32, i32], 0),
-      w('clock_time_get', [i32, i64, i32], 0),
-      w('fd_close', [i32], 0),
-      w('fd_write', [i32, i32, i32, i32], 0),
-      w('fd_read', [i32, i32, i32, i32], 0),
-      w('fd_seek', [i32, i64, i32, i32], 29),
-      w('fd_fdstat_get', [i32, i32], 0),
-      w('fd_prestat_get', [i32, i32], 8),
-      w('fd_prestat_dir_name', [i32, i32, i32], 8),
-      w('poll_oneoff', [i32, i32, i32, i32], 0),
-      WasmImport('wasi_snapshot_preview1', 'proc_exit',
-          WasmFunction.voidReturn((int _) {}, params: [i32])),
     ];
   }
 }

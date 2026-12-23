@@ -41,6 +41,7 @@ import 'package:xprs_core/src/services/station/email/email_listener_io.dart';
 import 'package:xprs_core/src/services/station/email/email_outbound_io.dart'
     show EmailRelay;
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
+import 'package:xprs_server/wapps/person_wapp.dart';
 import 'package:xprs_server/bots/bot_cli.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_server/autostart/autostart.dart';
@@ -501,12 +502,15 @@ Future<void> _run(
     }
   }
 
-  // The terminal doors (core XprsTerminal, the app docs/plan-ssh.md), as
+  // The SSH door (core XprsTerminal, the app docs/plan-ssh.md), as
   // the config says.
+  // Wapps in the terminal: what is in this folder, beside the built in ones.
+  ServerWapps.instance.folder =
+      Directory('${xprsBaseDir()}/wapps');
+  XprsTerminal.wapps = ServerWapps.instance.offers;
   await XprsTerminal.instance
       .configure(
           ssh: config.sshPort,
-          telnet: config.telnetPort,
           publicSsh: config.sshPublicPort);
 
   final done = Completer<void>();
