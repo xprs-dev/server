@@ -240,9 +240,9 @@ void main() {
 
   test('a module that hangs is ended and started again', () async {
     Incidents.init(dir.path);
-    final patience = ModuleProcess.patience;
-    ModuleProcess.patience = const Duration(seconds: 2);
-    addTearDown(() => ModuleProcess.patience = patience);
+    final patience = ModuleProcess.typedPatience;
+    ModuleProcess.typedPatience = const Duration(seconds: 2);
+    addTearDown(() => ModuleProcess.typedPatience = patience);
     await a.type('cd chat/global');
     Process.killPid(ModuleProcess.all.single.pid, ProcessSignal.sigstop);
     // Typed into a wapp that does not answer: the line comes back.
@@ -299,7 +299,7 @@ void main() {
     expect(top, matches(RegExp(r'PORTUGAL\s+~\d+ posts / \d+ people')));
     expect(await a.type('groups growing'), contains('No public group'));
     expect(await a.type('groups what'), contains('groups members'));
-    expect(await a.type('open nowhere'), contains('No person or group'));
+    expect(await a.type('open nowhere'), contains('No group is known'));
     await a.type('open #portugal');
     expect(a.home.sh.path, '/chat/#PORTUGAL');
     expect(await a.type('hello group'), contains('hello group'));
@@ -341,7 +341,7 @@ void main() {
   test('inside a room msg is never said to everybody', () async {
     await a.type('cd chat/global');
     final n = aired.length;
-    expect(await a.type('msg nobodyhere my secret'), contains('No person or group'));
+    expect(await a.type('msg nobodyhere my secret'), contains('Please use a callsign'));
     expect(aired, hasLength(n));
     await a.type('msg ${ben.call} my secret');
     for (final w in aired.skip(n)) {
@@ -355,11 +355,16 @@ void main() {
     expect(await a.type('open the window please'), contains('open the window'));
   });
 
-  test('one person, by name or callsign, from anywhere; and an answer',
+  test('one person, by callsign, from anywhere; and an answer',
       () async {
     expect(await b.type('set settings/name Benny'), contains('Saved'));
     expect(await a.type('msg'), contains('Example'));
-    final said = await a.type('msg benny shall we meet at five');
+    // A name is not an address: anybody may wear it.
+    final n = aired.length;
+    expect(await a.type('msg benny shall we meet at five'), contains('Please use a callsign'));
+    expect(aired, hasLength(n));
+    expect(await a.type('find benny'), contains(ben.call));
+    final said = await a.type('msg ${ben.call.toLowerCase()} shall we meet at five');
     expect(a.home.sh.path, startsWith('/chat/'));
     expect(said, contains('shall we meet at five'));
     final p = XprsPacket.parse(aired.last)!;
@@ -476,7 +481,7 @@ void main() {
     await a.type('cd chat');
     Future<List<String>> tab(String s) async => (await a.tab(s)).options;
     expect(await tab('cd glo'), ["'Global chat'/"]);
-    expect(await tab('newg'), ['newgroup']);
+    expect(await tab('newg'), isEmpty, reason: 'a group is founded on a phone');
     expect(await tab('open #gl'), ['#GLOBAL']);
     expect(await tab('open x1'), isEmpty);
     expect(await tab('set settings/chan'), ['settings/chan_local']);
@@ -591,7 +596,7 @@ void main() {
     final chat = '${a._out}';
     a.home.sh.color = false;
     expect(chat, contains("\x1b[1;34m'Global chat'/\x1b[0m"), reason: 'blue goes in');
-    expect(chat, contains('\x1b[1;32mnewgroup\x1b[0m'), reason: 'green does something');
+    expect(chat, isNot(contains('newgroup')), reason: 'only what works here');
   });
 
   test('a long private message goes whole, although it takes many packets',

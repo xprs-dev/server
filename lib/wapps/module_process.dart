@@ -64,6 +64,8 @@ class ModuleProcess {
     // Its last words come through the pipe a moment after it ended.
     unawaited(_p.exitCode.then((c) async {
       await said.future.timeout(const Duration(milliseconds: 300), onTimeout: () {});
+      // Told to end, as everything is when the service stops: no incident.
+      _asked = c == -ProcessSignal.sigterm.signalNumber;
       _ended(c < 0 ? 'signal ${-c}' : 'exit code $c');
     }));
   }
@@ -75,6 +77,8 @@ class ModuleProcess {
 
   /// Compiling a large module takes a small machine a while.
   static Duration openPatience = const Duration(seconds: 90);
+  /// For what somebody typed and waits for.
+  static Duration typedPatience = const Duration(seconds: 10);
   static int maxMemory = 300 << 20;
 
   static final Set<ModuleProcess> all = {};
@@ -217,7 +221,7 @@ class ModuleProcess {
   }
 
   String? _why;
-  bool _wanted = false;
+  bool _wanted = false, _asked = false;
 
   /// Nobody uses it any more.
   void close() {
@@ -239,7 +243,9 @@ class ModuleProcess {
     _deadline?.cancel();
     final doing = _open.isEmpty ? 'nothing' : _open.values.first.what;
     final why = _why ?? 'it ended by itself ($how)';
-    if (!_wanted) {
+    if (_asked) {
+      LogService.instance.add('modules: $name was told to end');
+    } else if (!_wanted) {
       Incidents.note('module process $name: $why', 'ended, to be started again', more: {
         'doing': doing,
         if (_call.isNotEmpty) 'last host call': _call,
@@ -299,10 +305,12 @@ class ModuleLink {
 
   /// Give it a message; done when it has acted on it. What it says meanwhile
   /// goes to [onOut], else where everything it says goes.
-  Future<void> send(Map<String, Object?> msg, {void Function(String json)? onOut}) => _gone
+  Future<void> send(Map<String, Object?> msg,
+          {void Function(String json)? onOut, Duration? most}) => _gone
       ? Future.error(const ModuleLost('it is gone'))
       : process._work({'op': 'send', 'm': _m, 'msg': jsonEncode(msg)},
           '$label: ${msg['command'] ?? msg['type'] ?? 'a message'}${msg['cli'] == null ? '' : ' ${msg['cli']}'}',
+          most: most,
           numbered: onOut == null ? null : (n) => _outs[n] = onOut);
 
   void event(String topic, String data) {

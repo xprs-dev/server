@@ -290,6 +290,7 @@ class PersonWapp implements TextWapp {
     if (_closed) return;
     try {
       await _link.send(msg,
+          most: ModuleProcess.typedPatience,
           onOut: onMessage == null
               ? null
               : (j) {
