@@ -39,6 +39,7 @@ import 'package:xprs_core/src/services/wapps/text/text_wapp.dart';
 import 'embedded_wapps.dart';
 import 'module_process.dart';
 import 'module_wire.dart';
+import 'person_kv.dart';
 
 /// A packaged wapp, unpacked once for everybody who uses it.
 class _Package {
@@ -234,10 +235,19 @@ class PersonWapp implements TextWapp {
     // to read.
     await XprsArchive.instance.flushNow();
     _link = ModuleLink(await _process(name), 'terminal $name',
-        onCall: _answer, onOut: _out, lost: _lost);
+        onCall: _answer,
+        onOut: _out,
+        lost: _lost,
+        // What it keeps (a character in a game) is this person's, at the next
+        // login too.
+        onKv: (kv) => PersonKv.instance.keep(who.call, name, kv));
     try {
       await _link.open(_pkg.wasm,
-          calls: _calls, fixed: _fixed, words: _pkg.words.fallback, ownDb: true);
+          calls: _calls,
+          fixed: _fixed,
+          words: _pkg.words.fallback,
+          kv: PersonKv.instance.load(who.call, name),
+          ownDb: true);
       // The core's own news (a group changed, a name was found): nobody's
       // words. What people say comes from XprsPerson.
       WappEventBroker.instance.registerEngine(_id, onEvent: _coreNews);

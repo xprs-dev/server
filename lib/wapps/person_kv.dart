@@ -1,0 +1,89 @@
+/*
+ * What a person's wapp keeps between logins (`hal_kv_*`): a character in a
+ * game, a setting. One zxdb key-value store for the whole station, one entry
+ * per callsign and wapp, written a little after the wapp changed something.
+ *
+ * Bounded: an identity costs nothing to make, so what one of them may keep
+ * here is small ([most]), and a wapp that keeps more is not kept at all.
+ */
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:xprs_core/src/services/log_service.dart';
+// The synchronous database API; zx.dart exports only the isolate-backed one.
+// ignore: implementation_imports
+import 'package:zx/src/db/zxdb.dart';
+
+class PersonKv {
+  PersonKv._();
+  static final PersonKv instance = PersonKv._();
+
+  /// Where the store is; null (a test, a station without a terminal) keeps
+  /// nothing.
+  String? path;
+
+  /// The most one person's wapp keeps, as written (base64 in JSON).
+  static const int most = 24 * 1024;
+
+  ZxDatabase? _db;
+  ZxKvStore? _kv;
+  final Set<String> _told = {};
+
+  ZxKvStore? _open() {
+    final p = path;
+    if (p == null) return null;
+    if (_kv != null) return _kv;
+    try {
+      Directory(File(p).parent.path).createSync(recursive: true);
+      final db = _db = ZxDatabase.open(p, create: true, groupCommit: const Duration(seconds: 2));
+      return _kv = db.kvStores.contains('kv') ? db.kv('kv') : db.createKvStore('kv');
+    } catch (e) {
+      LogService.instance.add('terminal: the wapps cannot keep anything: $e');
+      path = null;
+      return null;
+    }
+  }
+
+  static String _key(String call, String wapp) => '$call/$wapp';
+
+  /// What [wapp] kept for [call].
+  Map<String, Uint8List> load(String call, String wapp) {
+    final s = _open()?.getString(_key(call, wapp));
+    if (s == null) return const {};
+    try {
+      return {
+        for (final e in (jsonDecode(s) as Map<String, dynamic>).entries)
+          e.key: base64Decode('${e.value}')
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// [kv] is all of what [wapp] keeps for [call] now.
+  void keep(String call, String wapp, Map<String, Uint8List> kv) {
+    final store = _open();
+    if (store == null) return;
+    final k = _key(call, wapp);
+    if (kv.isEmpty) {
+      if (store.getString(k) != null) store.deleteString(k);
+      return;
+    }
+    final s = jsonEncode({for (final e in kv.entries) e.key: base64Encode(e.value)});
+    if (s.length > most) {
+      if (_told.add(wapp)) {
+        LogService.instance.add('terminal: $wapp keeps more than $most bytes for one person; not kept');
+      }
+      return;
+    }
+    if (store.getString(k) != s) store.putString(k, s);
+  }
+
+  void close() {
+    _db?.flush();
+    _db?.close();
+    _db = null;
+    _kv = null;
+  }
+}

@@ -45,6 +45,7 @@ import 'package:xprs_core/src/services/station/station_reach_io.dart';
 import 'package:xprs_server/wapps/module_child.dart';
 import 'package:xprs_server/watch/incidents.dart';
 import 'package:xprs_server/watch/standstill.dart';
+import 'package:xprs_server/wapps/person_kv.dart';
 import 'package:xprs_server/wapps/person_wapp.dart';
 import 'package:xprs_server/bots/bot_cli.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
@@ -527,6 +528,7 @@ Future<void> _run(
   // Wapps in the terminal: what is in this folder, beside the built in ones.
   ServerWapps.instance.folder =
       Directory('${xprsBaseDir()}/wapps');
+  PersonKv.instance.path = '${xprsBaseDir()}/wapps-kept/kv.zx';
   XprsTerminal.wapps = ServerWapps.instance.offers;
   await XprsTerminal.instance
       .configure(
@@ -569,6 +571,7 @@ Future<void> _run(
   LogService.instance.add('server: stopping');
   namesTimer?.cancel();
   namesStore?.close();
+  PersonKv.instance.close();
   desec?.close();
   await reach?.stop();
   await email?.stop();

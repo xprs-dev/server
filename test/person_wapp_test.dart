@@ -895,8 +895,8 @@ void main() {
     ServerWapps.instance.folder = d;
     final f = File('${d.path}/second-1.0.0.wapp')..writeAsBytesSync(embeddedWapp('chat')!);
     File('${d.path}/broken.wapp').writeAsStringSync('nothing');
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'mesh', 'second', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'games', 'mesh', 'second', 'status']);
     f.deleteSync();
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'mesh', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'games', 'mesh', 'status']);
   });
 }

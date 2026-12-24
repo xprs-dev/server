@@ -78,3 +78,12 @@ of writing a second reader; the CLI keeps the old flag beside the new one with
 rewritten by an update, so a former name stays in the map
 (app `docs/renaming-archive.md`).
 
+
+### What a person's wapp keeps between logins (lib/wapps/person_kv.dart)
+
+`PersonKv` is the `hal_kv_*` of a wapp in the terminal: one zxdb key-value
+store for the station (`wapps-kept/kv.zx`), one entry per callsign and wapp,
+at most 24 KB each, written when the wapp changes something. `PersonWapp`
+loads it at start and keeps it through the link's `onKv`. A wapp that needs
+more, or rows to search, uses its own database (`hal_db_*`), which lives only
+as long as the login. Games keeps a character there.
