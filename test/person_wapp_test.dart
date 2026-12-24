@@ -13,6 +13,8 @@ import 'package:reticulum/reticulum.dart';
 import 'package:test/test.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
+import 'package:xprs_core/src/services/station/station_browse.dart';
+import 'package:xprs_core/src/services/station/station_guest.dart';
 import 'package:xprs_core/src/services/terminal/term_line.dart';
 import 'package:xprs_core/src/services/terminal/term_shell.dart';
 import 'package:xprs_core/src/services/terminal/xprs_home.dart';
@@ -20,7 +22,9 @@ import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_index.dart';
 import 'package:xprs_core/src/services/xprs/xprs_id.dart';
+import 'package:xprs_core/src/services/xprs/xprs_monitor.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
+import 'package:xprs_core/src/services/xprs/xprs_presence.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_server/wapps/embedded_wapps.dart';
 import 'package:xprs_server/wapps/module_process.dart';
@@ -774,6 +778,96 @@ void main() {
     expect(await a.type('set settings/callsign X1AAAA'), contains('Not saved'));
   });
 
+  test('Mesh: the stations by distance as folders, one as a folder with its '
+      'details, on to those it hears', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    XprsDevice d(String c, List<String> b, int age) => XprsDevice(
+        callsign: c, kind: xprsKindOf(c)!, fixed: true, evidence: XprsEvidence.air, //
+        bearers: b, reachable: true, services: const [], lastSeenMs: now - age * 1000);
+    final m = XprsMonitor.instance..debugReset();
+    final was = StationBrowse.instance.presence, here = StationBrowse.instance.here;
+    addTearDown(() {
+      StationBrowse.instance
+        ..presence = was
+        ..here = here;
+      m.debugReset();
+    });
+    StationBrowse.instance
+      ..here = (() => (lat: 49.5, lon: 8.5))
+      ..presence = () => [
+            d('X3NEAR', ['lan'], 5), d('X1PHNE', ['ble', 'rns'], 400), //
+            d('X3FARR', ['rns'], 30), d('X3HILL', [], 60),
+            for (var i = 0; i < 130; i++) d('X3${1000 + i}', ['rns'], 1000 + i),
+          ];
+    m.offer(
+        XprsPacket.of({
+          't': 'observation', 'f': 'X3NEAR', 'hears': 'X3HILL,X1PHNE', 'link': 'lora', //
+          'pos': '49.7███,8.6███', 'acc': '10000', 'fw': '1.4.0', 'uptime': '26h',
+        }),
+        bearer: 'lan', selfCallsign: 'X3TEST');
+    m.offer(XprsPacket.of({'t': 'observation', 'f': 'X3HILL', 'uptime': '3h', 'via': 'X3NEAR'}),
+        bearer: 'lan', selfCallsign: 'X3TEST');
+
+    final into = await a.type('cd mesh');
+    expect(into, contains('Each folder holds the stations'));
+    final top = await a.type('ls');
+    expect(top, contains(RegExp(r'local-network/\s+1 station ')));
+    expect(top, contains(RegExp(r'internet/\s+131 stations ')));
+    expect(top.indexOf('bluetooth/'), lessThan(top.indexOf('local-network/')));
+    expect(top, isNot(contains('radio/')));
+    expect(top, isNot(contains('f_more')));
+
+    expect('X3'.allMatches(await a.type('ls internet')).length, 131);
+    expect(await a.type('ls internet/X3FA*'), contains('X3FARR/'));
+    final one = await a.type('ls local/x3near');
+    expect(one, contains(RegExp(r'version\s+1\.4\.0')));
+    expect(one, contains(RegExp(r'place\s+49\.7 8\.6  within 10 km')));
+    expect(one, contains(RegExp(r'hears/\s+2 stations')));
+    await a.type('cd local-network/X3NEAR/hears');
+    expect(await a.type('ls'), allOf(contains('X3HILL/'), contains('X1PHNE/')));
+    await a.type('cd X3HILL');
+    expect(await a.type('pwd'), contains('/mesh/local-network/X3NEAR/hears/X3HILL'));
+    expect(await a.type('ls'), contains('heard through another station'));
+    expect(await a.type('cat kind'), contains('station'));
+    expect(await a.type('cd /mesh/local-network/X3NONE'), contains('No such folder'));
+    expect((await a.tab('cd /mesh/blue')).options, ['/mesh/bluetooth/']);
+    expect((await a.tab('cd /mesh/local-network/')).options, ['/mesh/local-network/X3NEAR/']);
+
+    // From anywhere, and in Mesh its own `find`.
+    await a.type('cd /');
+    expect(await a.type('node x3near'), contains('1.4.0'));
+    await a.type('cd /mesh');
+    expect(await a.type('find hill'), contains('relayed/X3HILL/'));
+    expect(await a.type('find zeppelin'), contains('No station matches'));
+    expect(await a.type('hello all'), contains('Unknown command'));
+    expect(aired.where((w) => w.contains('hello all')), isEmpty);
+  });
+
+  test('what a guest reads of the stations gives nothing of the owner away', () {
+    final was = StationBrowse.instance.presence, here = StationBrowse.instance.here;
+    final heard = StationBrowse.instance.heardHere;
+    addTearDown(() => StationBrowse.instance
+      ..presence = was
+      ..here = here
+      ..heardHere = heard);
+    StationBrowse.instance
+      ..here = (() => (lat: 49.5, lon: 8.5))
+      ..heardHere = ((_) => {'pos': '49.7,8.6'})
+      ..presence = () => const [];
+    StationBrowse.instance.forget('X3PLCE');
+    // Somebody whose only packet here is a private message is not "active".
+    XprsArchive.instance.admit(
+        XprsPacket.of({'t': 'message', 'f': eve.call, 'd': ben.call, 'ts': '2612230901', 'x': 'sealed'}),
+        bearer: 'internet', tier: Tier.stranger);
+    final active = stationReadGuest({'get': 'active'})!;
+    expect('$active', isNot(contains(eve.call)));
+    expect('${stationReadGuest({'get': 'list'})}', isNot(contains('dist_m')));
+    for (final g in ['offers', 'folders', 'items', 'visitors', 'forget']) {
+      expect(stationReadGuest({'get': g, 'call': 'X3NEAR'}), isNull, reason: g);
+    }
+    expect(stationReadGuest({'get': 'host'})!.keys, ['call', 'station']);
+  });
+
   test('a package put in the folder is a wapp more; taken away, one less', () async {
     final d = Directory.systemTemp.createTempSync('wapps_');
     addTearDown(() {
@@ -783,8 +877,8 @@ void main() {
     ServerWapps.instance.folder = d;
     final f = File('${d.path}/second-1.0.0.wapp')..writeAsBytesSync(embeddedWapp('chat')!);
     File('${d.path}/broken.wapp').writeAsStringSync('nothing');
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'second', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'mesh', 'second', 'status']);
     f.deleteSync();
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'mesh', 'status']);
   });
 }
