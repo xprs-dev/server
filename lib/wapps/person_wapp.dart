@@ -147,7 +147,16 @@ class ServerWapps {
         forms: {
           for (final c in p.commands)
             if (c.getBool('room') != true)
-              if (c.getString('form') case final f?) c.name ?? '': RegExp(f)
+              if (c.getString('form') case final f?)
+                for (final n in [c.name ?? '', ?c.getString('short')]) n: RegExp(f)
+        },
+        short: {
+          for (final c in p.commands)
+            if (c.getString('short') case final s?) s: c.name ?? ''
+        },
+        global: {
+          for (final c in p.commands)
+            if (c.getBool('anywhere') == true) c.name ?? ''
         },
         commands: {
           for (final c in p.commands)

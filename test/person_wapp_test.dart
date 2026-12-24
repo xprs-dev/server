@@ -421,7 +421,7 @@ void main() {
     // From here as from anywhere, for her alone.
     await b.type('msg ${anna.call} for you alone');
     expect(XprsPacket.parse(aired.last)!['d'], anna.call);
-    expect(b.home.sh.path, '/chat/${anna.call}');
+    expect(b.home.sh.path, '/status', reason: 'he stays where he is');
     await settle();
     expect(a.seen, contains('wrote to you'), reason: 'told in Status as well');
   });
@@ -433,13 +433,13 @@ void main() {
     XprsPersons.instance.offer(XprsPacket.parse(aired.last)!, bearer: 'lan'); // once more
     await settle();
     expect('wrote to you'.allMatches(b.seenAll).length, 1);
-    expect(b.seenAll, contains('${anna.call} wrote to you. Type msg ${anna.call}'));
+    expect(b.seenAll, contains('${anna.call} wrote to you. Type message ${anna.call}'));
     expect(await b.type('msg ${anna.call}'), contains('are you there'));
     final c = Desk(eve, api);
     addTearDown(c.home.close);
     expect((await c.tab('gro')).options, ['groups']);
     expect((await c.tab('groups m')).options, ['members']);
-    expect(await c.type('help'), allOf(contains('groups'), contains('msg')));
+    expect(await c.type('help'), allOf(contains('groups'), contains('message')));
   });
 
   test('inside a room msg is never said to everybody', () async {
@@ -452,10 +452,9 @@ void main() {
       expect(XprsPacket.parse(w)!['d'], ben.call);
       expect(w, isNot(contains('secret')));
     }
-    expect(a.home.sh.path, '/chat/${ben.call}');
+    expect(a.home.sh.path, '/chat/Global chat');
     // Ordinary sentences stay sentences.
     clock += 60000;
-    await a.type('cd ../global');
     expect(await a.type('open the window please'), contains('open the window'));
   });
 
@@ -468,9 +467,14 @@ void main() {
     expect(await a.type('msg benny shall we meet at five'), contains('Please use a callsign'));
     expect(aired, hasLength(n));
     expect(await a.type('find benny'), contains(ben.call));
-    final said = await a.type('msg ${ben.call.toLowerCase()} shall we meet at five');
-    expect(a.home.sh.path, startsWith('/chat/'));
-    expect(said, contains('shall we meet at five'));
+    // From a folder of another wapp, which lists it and stays open.
+    await a.type('cd /mesh');
+    expect(await a.type('help'), allOf(contains('From every folder'), contains('message CALLSIGN')));
+    expect((await a.tab('mess')).options, ['message']);
+    expect((await a.tab('message ${ben.call.substring(0, 5)}')).options, [ben.call]);
+    final said = await a.type('message ${ben.call.toLowerCase()} shall we meet at five');
+    expect(a.home.sh.path, '/mesh');
+    expect(said, contains('Sent to ${ben.call}'));
     final p = XprsPacket.parse(aired.last)!;
     expect(p['d'], ben.call);
     expect(p.has('x'), isTrue, reason: 'sealed');
@@ -478,9 +482,20 @@ void main() {
     await settle();
     await b.type('cd chat');
     final back = await b.type('msg ${anna.call.toLowerCase()} yes');
-    expect(back, allOf(contains('shall we meet at five'), contains('yes')));
+    expect(back, contains('Sent to ${anna.call}'));
+    expect(b.home.sh.path, '/chat');
     await settle();
     expect(a.seen, contains('yes'));
+    // Without words: the conversation, with both in it.
+    expect(await a.type('message ${ben.call}'), allOf(contains('shall we meet at five'), contains('yes')));
+    expect(a.home.sh.path, '/chat/${ben.call}');
+    clock += 60000;
+    expect(await a.type('message ${ben.call} see you'),
+        allOf(contains('see you'), isNot(contains('Sent to'))), reason: 'in it already');
+    await a.type('cd /settings');
+    clock += 60000;
+    expect(await a.type('message ${ben.call} from settings'), contains('Sent to ${ben.call}'));
+    expect(a.home.sh.path, '/settings');
     clock += 60000;
     expect(await b.type('msg ${ben.call} me'), contains('That is you'));
   });
@@ -811,27 +826,30 @@ void main() {
     final into = await a.type('cd mesh');
     expect(into, contains('Each folder holds the stations'));
     final top = await a.type('ls');
-    expect(top, contains(RegExp(r'local-network/\s+1 station ')));
+    expect(top, contains(RegExp(r'nearby/\s+2 stations ')));
     expect(top, contains(RegExp(r'internet/\s+131 stations ')));
-    expect(top.indexOf('bluetooth/'), lessThan(top.indexOf('local-network/')));
+    expect(top.indexOf('nearby/'), lessThan(top.indexOf('internet/')));
     expect(top, isNot(contains('radio/')));
     expect(top, isNot(contains('f_more')));
 
     expect('X3'.allMatches(await a.type('ls internet')).length, 131);
     expect(await a.type('ls internet/X3FA*'), contains('X3FARR/'));
-    final one = await a.type('ls local/x3near');
+    final one = await a.type('ls nearby/x3near');
     expect(one, contains(RegExp(r'version\s+1\.4\.0')));
     expect(one, contains(RegExp(r'place\s+49\.7 8\.6  within 10 km')));
     expect(one, contains(RegExp(r'hears/\s+2 stations')));
-    await a.type('cd local-network/X3NEAR/hears');
+    await a.type('cd nearby/X3NEAR/hears');
     expect(await a.type('ls'), allOf(contains('X3HILL/'), contains('X1PHNE/')));
     await a.type('cd X3HILL');
-    expect(await a.type('pwd'), contains('/mesh/local-network/X3NEAR/hears/X3HILL'));
+    expect(await a.type('pwd'), contains('/mesh/nearby/X3NEAR/hears/X3HILL'));
     expect(await a.type('ls'), contains('heard through another station'));
     expect(await a.type('cat kind'), contains('station'));
-    expect(await a.type('cd /mesh/local-network/X3NONE'), contains('No such folder'));
-    expect((await a.tab('cd /mesh/blue')).options, ['/mesh/bluetooth/']);
-    expect((await a.tab('cd /mesh/local-network/')).options, ['/mesh/local-network/X3NEAR/']);
+    expect(await a.type('cd /mesh/nearby/X3NONE'), contains('No such folder'));
+    expect((await a.tab('cd /mesh/nea')).options, ['/mesh/nearby/']);
+    expect((await a.tab('cd /mesh/nearby/')).options, ['/mesh/nearby/X1PHNE/', '/mesh/nearby/X3NEAR/']);
+    // Bluetooth and the local network in one folder, each said beside its own.
+    expect(await a.type('ls /mesh/nearby'),
+        allOf(contains(RegExp(r'X3NEAR/.*LAN')), contains(RegExp(r'X1PHNE/.*Bluetooth'))));
 
     // From anywhere, and in Mesh its own `find`.
     await a.type('cd /');
