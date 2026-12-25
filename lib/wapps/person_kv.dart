@@ -80,6 +80,44 @@ class PersonKv {
     if (store.getString(k) != s) store.putString(k, s);
   }
 
+  // ---- what every visitor of a wapp shares (keys that begin with `all/`) ----
+
+  /// The most one shared value holds, and the longest key.
+  static const int mostShared = 16 * 1024, longestKey = 96;
+
+  static String _all(String wapp, String key) => '*/$wapp/$key';
+
+  /// The value all visitors of [wapp] share under [key].
+  Uint8List? shared(String wapp, String key) {
+    if (key.length > longestKey) return null;
+    final s = _open()?.getString(_all(wapp, key));
+    if (s == null) return null;
+    try {
+      return base64Decode(s);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// [value] is what all visitors of [wapp] share under [key] now; empty
+  /// forgets it.
+  void keepShared(String wapp, String key, Uint8List value) {
+    final store = _open();
+    if (store == null || key.length > longestKey) return;
+    final k = _all(wapp, key);
+    if (value.isEmpty) {
+      if (store.getString(k) != null) store.deleteString(k);
+      return;
+    }
+    if (value.length > mostShared) {
+      if (_told.add('$wapp all')) {
+        LogService.instance.add('terminal: $wapp shares more than $mostShared bytes under one key; not kept');
+      }
+      return;
+    }
+    store.putString(k, base64Encode(value));
+  }
+
   void close() {
     _db?.flush();
     _db?.close();

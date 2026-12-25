@@ -117,7 +117,8 @@ class _Module extends WasmHost {
         _shapes = (h['calls'] as Map).cast<String, String>(),
         _fixed = (h['fixed'] as Map).cast<String, Object>(),
         _words = (h['words'] as Map).cast<String, String>(),
-        _ownDbs = h['db'] == 'memory' {
+        _ownDbs = h['db'] == 'memory',
+        sharesKeys = h['all'] == true {
     (h['kv'] as Map).forEach((k, v) => kv['$k'] = base64Decode('$v'));
   }
 
@@ -129,6 +130,19 @@ class _Module extends WasmHost {
   final Map<String, Object> _fixed;
   final Map<String, String> _words;
   final bool _ownDbs;
+
+  // What all visitors share is the server's to keep: asked each time, since
+  // another person's module may have changed it a moment ago.
+  @override
+  final bool sharesKeys;
+  @override
+  Uint8List? sharedGet(String key) {
+    final r = _c.ask(id, 'kv_all', [key, 0], Uint8List(0));
+    return r.head['out'] == true ? r.blob : null;
+  }
+
+  @override
+  void sharedSet(String key, Uint8List value) => _c.ask(id, 'kv_all', [key, 1], value);
 
   /// The work being done: what is said now belongs to it.
   int now = 0;

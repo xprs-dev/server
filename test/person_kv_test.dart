@@ -42,6 +42,21 @@ void main() {
     expect(String.fromCharCodes(kv.load('X1AAAA', 'games')['a']!), 'small');
   });
 
+  test('what all visitors of a wapp share is one value for everybody', () {
+    expect(kv.shared('games', 'all/cinder/news'), isNull);
+    kv.keepShared('games', 'all/cinder/news', b('X1AAAA came'));
+    kv.keep('X1AAAA', 'games', {'a': b('1')});
+    expect(String.fromCharCodes(kv.shared('games', 'all/cinder/news')!), 'X1AAAA came');
+    expect(kv.shared('other', 'all/cinder/news'), isNull);
+    expect(kv.load('X1AAAA', 'games').keys, ['a']);
+    kv.keepShared('games', 'all/cinder/news', Uint8List(PersonKv.mostShared + 1));
+    expect(String.fromCharCodes(kv.shared('games', 'all/cinder/news')!), 'X1AAAA came');
+    kv.keepShared('games', 'k' * (PersonKv.longestKey + 1), b('x'));
+    expect(kv.shared('games', 'k' * (PersonKv.longestKey + 1)), isNull);
+    kv.keepShared('games', 'all/cinder/news', Uint8List(0));
+    expect(kv.shared('games', 'all/cinder/news'), isNull);
+  });
+
   test('without a place nothing is kept and nothing fails', () {
     kv.close();
     kv.path = null;

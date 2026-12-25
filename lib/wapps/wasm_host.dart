@@ -32,6 +32,14 @@ abstract class WasmHost {
   /// Its key-value pairs changed.
   void kvChanged() {}
 
+  /// What everybody who uses the wapp on this station shares: a key that
+  /// begins with `all/`. A host that keeps none (a bot, a test) treats such a
+  /// key as any other of the module's own.
+  static bool isShared(String key) => key.startsWith('all/');
+  bool get sharesKeys => false;
+  Uint8List? sharedGet(String key) => null;
+  void sharedSet(String key, Uint8List value) {}
+
   /// Events for it: (topic, data).
   final Queue<(String, String)> events = Queue();
 
@@ -174,14 +182,20 @@ abstract class WasmHost {
       )),
       WasmImport('hal', 'kv_get', WasmFunction(
         (int kp, int kn, int vp, int vn) {
-          final v = kv[readStr(kp, kn)];
+          final k = readStr(kp, kn);
+          final v = sharesKeys && isShared(k) ? sharedGet(k) : kv[k];
           return v == null ? 0 : writeBytes(vp, vn, v);
         },
         params: [i32, i32, i32, i32], results: [i32],
       )),
       WasmImport('hal', 'kv_set', WasmFunction(
         (int kp, int kn, int vp, int vn) {
-          kv[readStr(kp, kn)] = readBytes(vp, vn);
+          final k = readStr(kp, kn);
+          if (sharesKeys && isShared(k)) {
+            sharedSet(k, readBytes(vp, vn));
+            return 0;
+          }
+          kv[k] = readBytes(vp, vn);
           kvChanged();
           return 0;
         },

@@ -247,7 +247,9 @@ class PersonWapp implements TextWapp {
           fixed: _fixed,
           words: _pkg.words.fallback,
           kv: PersonKv.instance.load(who.call, name),
-          ownDb: true);
+          ownDb: true,
+          // Keys that begin with `all/`: the players of a game see each other.
+          shared: true);
       // The core's own news (a group changed, a name was found): nobody's
       // words. What people say comes from XprsPerson.
       WappEventBroker.instance.registerEngine(_id, onEvent: _coreNews);
@@ -428,6 +430,14 @@ class PersonWapp implements TextWapp {
         return Answer(WappEventBroker.instance.unsubscribe(_id, '${a[0]}'));
       case 'identity':
         return Answer.text(who.call);
+      // A key every visitor of this wapp shares: read (0) or kept (1).
+      case 'kv_all':
+        if (a[1] == 1) {
+          PersonKv.instance.keepShared(name, '${a[0]}', blob);
+          return const Answer(0);
+        }
+        final v = PersonKv.instance.shared(name, '${a[0]}');
+        return v == null ? const Answer(0) : Answer(v.length, v);
       case 'xprs_kind':
         return Answer.text(xprsAddressKind('${a[0]}'));
       case 'xprs_post':

@@ -296,10 +296,11 @@ class ModuleLink {
           Map<String, int> fixed = const {},
           Map<String, String> words = const {},
           Map<String, Uint8List> kv = const {},
-          bool ownDb = false}) =>
+          bool ownDb = false,
+          bool shared = false}) =>
       process._work({
         'op': 'open', 'm': _m, 'label': label, 'calls': calls, 'fixed': fixed, //
-        'words': words, 'db': ownDb ? 'memory' : 'remote',
+        'words': words, 'db': ownDb ? 'memory' : 'remote', 'all': shared,
         'kv': {for (final e in kv.entries) e.key: base64Encode(e.value)},
       }, '$label starts', blob: wasm, most: ModuleProcess.openPatience);
 

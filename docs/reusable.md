@@ -87,3 +87,7 @@ at most 24 KB each, written when the wapp changes something. `PersonWapp`
 loads it at start and keeps it through the link's `onKv`. A wapp that needs
 more, or rows to search, uses its own database (`hal_db_*`), which lives only
 as long as the login. Games keeps a character there.
+
+A key that begins with `all/` is one value for every visitor of that wapp
+(`PersonKv.shared` / `keepShared`, at most 16 KB): the module asks the server
+for it each time (`kv_all`), so the players of a game see each other.
