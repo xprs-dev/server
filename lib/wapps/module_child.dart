@@ -159,6 +159,7 @@ class _Module extends WasmHost {
 
   final Map<String, ZxSqlDb> _byName = {};
   final Map<int, ZxSqlDb> _dbs = {};
+  final Stopwatch _since = Stopwatch()..start(); // hal_time_ms
   int _nextDb = 1;
 
   @override
@@ -197,6 +198,8 @@ class _Module extends WasmHost {
       }),
       WasmImport('hal', 'time_epoch', WasmFunction(
           () => DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          params: const [], results: const [i64])),
+      WasmImport('hal', 'time_ms', WasmFunction(() => _since.elapsedMilliseconds,
           params: const [], results: const [i64])),
       here('time_utc_offset', 0, () => DateTime.now().timeZoneOffset.inMinutes),
       here('i18n_get', 4, (int k, int kn, int o, int cap) {
