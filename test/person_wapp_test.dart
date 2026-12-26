@@ -340,6 +340,17 @@ void main() {
     }
   });
 
+  test('what is shared goes to the first who takes it', () {
+    PersonKv.instance.path = '${dir.path}/kv.zx';
+    addTearDown(() => PersonKv.instance
+      ..close()
+      ..path = null);
+    PersonKv.instance.keepShared('games', 'all/dragon/o.1', utf8.encode('x'));
+    expect(PersonKv.instance.dropShared('games', 'all/dragon/o.1'), isTrue);
+    expect(PersonKv.instance.dropShared('games', 'all/dragon/o.1'), isFalse);
+    expect(PersonKv.instance.shared('games', 'all/dragon/o.1'), isNull);
+  });
+
   test('a letter to another player: sealed, read in the post office, and the '
       'other one is told', () async {
     PersonKv.instance.path = '${dir.path}/kv.zx';

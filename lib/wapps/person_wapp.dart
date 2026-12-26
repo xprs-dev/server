@@ -572,6 +572,7 @@ class PersonWapp implements TextWapp {
           PersonKv.instance.keepShared(name, '${a[0]}', blob);
           return const Answer(0);
         }
+        if (a[1] == 2) return Answer(PersonKv.instance.dropShared(name, '${a[0]}') ? 1 : 0);
         final v = PersonKv.instance.shared(name, '${a[0]}');
         return v == null ? const Answer(0) : Answer(v.length, v);
       case 'xprs_kind':

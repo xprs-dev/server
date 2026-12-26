@@ -134,6 +134,15 @@ class PersonKv {
     store.putString(k, base64Encode(value));
   }
 
+  /// Deletes what is shared under [key]. True for the one who found it there:
+  /// of two who take the same thing at once, one gets it.
+  bool dropShared(String wapp, String key) {
+    final store = _open(), k = _all(wapp, key);
+    if (store == null || store.getString(k) == null) return false;
+    store.deleteString(k);
+    return true;
+  }
+
   void close() {
     _db?.flush();
     _db?.close();

@@ -192,7 +192,12 @@ class _Module extends WasmHost {
           params: const [i32, i32])),
       here('msg_available', 0, () => inbox.isEmpty ? 0 : utf8.encode(inbox.first).length),
       here('kv_delete', 2, (int p, int n) {
-        if (kv.remove(readStr(p, n)) == null) return -1;
+        final k = readStr(p, n);
+        // A shared one is there for whoever deletes it first, and for nobody else.
+        if (sharesKeys && WasmHost.isShared(k)) {
+          return _c.ask(id, 'kv_all', [k, 2], Uint8List(0)).head['v'] == 1 ? 0 : -1;
+        }
+        if (kv.remove(k) == null) return -1;
         kvChanged();
         return 0;
       }),
