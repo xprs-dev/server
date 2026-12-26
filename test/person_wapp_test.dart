@@ -29,6 +29,7 @@ import 'package:xprs_core/src/services/xprs/xprs_presence.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_server/wapps/embedded_wapps.dart';
 import 'package:xprs_server/wapps/module_process.dart';
+import 'package:xprs_server/wapps/person_kv.dart';
 import 'package:xprs_server/wapps/person_wapp.dart';
 import 'package:xprs_server/watch/incidents.dart';
 
@@ -266,6 +267,40 @@ void main() {
     expect(w.elapsedMilliseconds - again, lessThan(1500));
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(a.seenAll, isNot(contains('Which rat is yours')), reason: 'the key that went on picked nothing');
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('a player is named with the nickname of their profile', () async {
+    PersonKv.instance.path = '${dir.path}/kv.zx'; // what the players share
+    addTearDown(() => PersonKv.instance
+      ..close()
+      ..path = null);
+    expect(await a.type('set settings/name Benny'), contains('Saved'));
+    Future<void> into(Desk d) async {
+      await d.type('cd /games');
+      unawaited(d.home.sh.run('play dragon'));
+      for (var i = 0; i < 200 && !d.seenAll.contains('What kind of fighter'); i++) {
+        await settle();
+      }
+      for (final k in ['1', '9']) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        d.home.sh.line.feed(Uint8List.fromList(utf8.encode(k)));
+      }
+      await settle();
+    }
+
+    Future<void> pick(Desk d, String words) async {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final n = RegExp(r'(\d)\. [^\d]*?' + RegExp.escape(words)).allMatches(d.seenAll).last[1]!;
+      d.home.sh.line.feed(Uint8List.fromList(utf8.encode(n)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+
+    await into(a);
+    await into(b);
+    await pick(b, 'The news board');
+    await pick(b, 'See the best players');
+    expect(b.seenAll, contains('Benny (${anna.call}): level 1'));
+    expect(b.seenAll, contains('. ${ben.call}: level 1'), reason: 'no nickname: the callsign alone');
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('one message a minute, kept over a new login', () async {

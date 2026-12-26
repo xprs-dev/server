@@ -584,6 +584,11 @@ class PersonWapp implements TextWapp {
         try {
           q = jsonDecode('${a[0]}') as Map;
         } catch (_) {}
+        // Their own row, when they ask for the whole of their callsign: how
+        // others read them.
+        if ('${q['q'] ?? ''}'.trim().toUpperCase() == who.call) {
+          return json([{'call': who.call, 'nick': who.nick, 'kind': 'user', 'ts': 0}]);
+        }
         return json(XprsNames.find(
             query: '${q['q'] ?? ''}',
             kind: '${q['kind'] ?? ''}',
