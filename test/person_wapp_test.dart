@@ -186,6 +186,18 @@ void main() {
     expect(b.seen, contains('${anna.call} likes ${ben.call}'));
   });
 
+  test('Chat says first how to get into the main chat, and once', () async {
+    final into = await a.type('cd chat');
+    expect(into, startsWith('Type cd global to enter the main chat'));
+    expect(into, allOf(contains('Type ls to see all chats'), isNot(contains('begin'))));
+    expect('\n'.allMatches(into).length, lessThan(10), reason: 'short enough to be read');
+    expect(await a.type('help'), isNot(contains('begin')));
+    expect(await a.type('begin'), contains('Unknown command'));
+    await a.type('cd global');
+    expect(a.home.sh.path, '/chat/global');
+    expect(await a.type('cd ..'), isNot(contains('Type cd global')));
+  });
+
   test('one message a minute, kept over a new login', () async {
     await a.type('cd chat/global');
     await a.type('one');
