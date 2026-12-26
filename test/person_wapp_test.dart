@@ -130,6 +130,12 @@ void main() {
     for (final p in [anna, ben, eve]) {
       RnsService.instance.recordCallsignPubkey(p.call, HEX.encode(p.pub));
     }
+    // They keep their things here: nobody else is asked, and they are not told
+    // that they have no archive.
+    for (final p in [anna, ben, eve]) {
+      XprsArchive.instance.recordMailboxDecl(xprsSign(
+          XprsPacket.parse('t:mailbox f:${p.call} ts:2026-12-20_10:00:00 hold:X3TEST')!, p.key));
+    }
     api = WebChatApi(
         publicRows: archivePublicRows,
         held: (_) => 0,
@@ -773,7 +779,7 @@ void main() {
     expect(ServerWapps.instance.add(f('supplied.json')), contains('a wapp is a file like'));
     final mine = File('${dir.path}/games-9.0.0.wapp')..writeAsBytesSync(embeddedWapp('games')!);
     expect(ServerWapps.instance.add(mine), isNull);
-    expect([for (final w in ServerWapps.instance.all) if (w.on) w.name], ['chat', 'games', 'social']);
+    expect([for (final w in ServerWapps.instance.all) if (w.on) w.name], ['chat', 'emails', 'games', 'social']);
   });
 
   test('inside a room msg is never said to everybody', () async {
@@ -1218,8 +1224,8 @@ void main() {
     final d = ServerWapps.instance.folder!;
     final f = File('${d.path}/second-1.0.0.wapp')..writeAsBytesSync(embeddedWapp('chat')!);
     File('${d.path}/broken.wapp').writeAsStringSync('nothing');
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'games', 'mesh', 'second', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'emails', 'games', 'mesh', 'second', 'status']);
     f.deleteSync();
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'games', 'mesh', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'emails', 'games', 'mesh', 'status']);
   });
 }

@@ -44,7 +44,10 @@ import 'person_kv.dart';
 
 /// A packaged wapp, unpacked once for everybody who uses it.
 class _Package {
-  _Package(this.wasm, this.screens, this.commands, this.words, this.title);
+  _Package(this.wasm, this.screens, this.commands, this.words, this.title, this.email);
+
+  /// It asks for the person's e-mail (`email.read`), and gets it only then.
+  final bool email;
   final Uint8List wasm;
   final List<GeoUiBlock> screens, commands;
   final I18nContext words;
@@ -71,7 +74,8 @@ class _Package {
           for (final e in (_json(zip, 'lang/en.json') ?? const {}).entries)
             if (e.value is String) e.key: e.value as String
         }),
-        '${_json(zip, 'manifest.json')?['title'] ?? ''}');
+        '${_json(zip, 'manifest.json')?['title'] ?? ''}',
+        (_json(zip, 'manifest.json')?['permissions'] as List? ?? const []).contains('email.read'));
   }
 
   static Uint8List? _file(Archive zip, String n) {
@@ -254,6 +258,7 @@ class ServerWapps implements TextWappShelf {
     final enter = p.words.resolve('@cli.enter');
     return TextWappOffer(name, _known[file]!.info, () => PersonWapp.open(file, who, as: name),
         enter: enter == '@cli.enter' ? '' : enter,
+        email: p.email,
         forms: {
           for (final c in p.commands)
             if (c.getBool('room') != true)
@@ -368,13 +373,13 @@ class PersonWapp implements TextWapp {
         lost: _lost,
         // What it keeps (a character in a game) is this person's, at the next
         // login too.
-        onKv: (kv) => PersonKv.instance.keep(who.call, name, kv));
+        onKv: (kv) => PersonKv.instance.keep(who.call, name, kv, lock: _lock));
     try {
       await _link.open(_pkg.wasm,
           calls: _calls,
           fixed: _fixed,
           words: _pkg.words.fallback,
-          kv: PersonKv.instance.load(who.call, name),
+          kv: PersonKv.instance.load(who.call, name, lock: _lock),
           ownDb: true,
           // Keys that begin with `all/`: the players of a game see each other.
           shared: true);
@@ -384,13 +389,17 @@ class PersonWapp implements TextWapp {
       who.listen(this, _topics, (topic, row) => _link.event(topic, jsonEncode(row)));
       await _link.send(const {'type': 'ready'});
       _started = true;
-      if (_topics.contains('xprs.message')) await who.readMail(while_: () => !_closed, to: this);
+      if (_topics.contains('xprs.message')) await who.readMail(who: this, while_: () => !_closed);
       await _link.settled(); // their mail is in it before they look
     } catch (_) {
       _leave();
       rethrow;
     }
   }
+
+  /// What locks what this person's wapps keep here: made from their key, so
+  /// nobody reads it while they are away.
+  late final Uint8List _lock = PersonKv.lockOf(who.key);
 
   void _lost(String why) {
     if (_closed) return;
@@ -501,7 +510,7 @@ class PersonWapp implements TextWapp {
   static const _news = {'core.groups', 'core.names', 'core.moderation'};
 
   /// What people say comes through [XprsPerson], which knows what is theirs.
-  static const _words = {'xprs.message', 'xprs.reaction', 'xprs.status'};
+  static const _words = {'xprs.message', 'xprs.reaction', 'xprs.status', 'core.email'};
   final Set<String> _topics = {};
 
   static const Map<String, Shape> _calls = {
@@ -511,7 +520,7 @@ class PersonWapp implements TextWapp {
     'xprs_group_roster': 'so>i', 'xprs_group_moderation': 'so>i',
     'xprs_group_role_at': 'ssi>i', 'xprs_group_rank': 'so>i',
     'xprs_names': 'so>i', 'xprs_stations': 'o>i', 'xprs_station': 'so>i',
-    'station_read': 'so>i',
+    'station_read': 'so>i', 'email': 'so>i',
     // The picture of the network, its map and this station's own settings: a
     // terminal has no use for the first two, a guest no right to the last.
     'rns_nodes': 'so>i', 'rns_hubs': 'o>i', 'xprs_position': 'o>i',
@@ -556,7 +565,7 @@ class PersonWapp implements TextWapp {
           // Asked for while they use it (a post office in a game): the letters
           // held here come now, and `core.mail` says that they were all.
           unawaited(who
-              .readMail(while_: () => !_closed && _topics.contains('xprs.message'), to: this)
+              .readMail(while_: () => !_closed && _topics.contains('xprs.message'), who: this)
               .then((_) => _closed ? null : _link.event('core.mail', '{}')));
         }
         return Answer(
@@ -640,6 +649,16 @@ class PersonWapp implements TextWapp {
         }
         final r = j is Map<String, dynamic> ? stationReadGuest(j) : null;
         return r == null ? const Answer(0) : json(r);
+      case 'email':
+        final Object? j;
+        try {
+          j = jsonDecode('${a[0]}');
+        } catch (_) {
+          return const Answer(-1);
+        }
+        if (!_pkg.email || j is! Map<String, dynamic>) return const Answer(-1);
+        final r = who.email(j);
+        return r is int ? Answer(r) : json(r);
       // Who the station hears, as it tells any visitor.
       case 'xprs_stations':
         return Answer.text(XprsMonitor.instance.stationsJson(forOwner: false));

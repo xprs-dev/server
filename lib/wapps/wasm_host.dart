@@ -201,6 +201,13 @@ abstract class WasmHost {
         },
         params: [i32, i32, i32, i32], results: [i32],
       )),
+      WasmImport('hal', 'kv_size', WasmFunction(
+        (int p, int n) {
+          final k = readStr(p, n);
+          return (sharesKeys && k.startsWith('all/') ? sharedGet(k) : kv[k])?.length ?? 0;
+        },
+        params: [i32, i32], results: [i32],
+      )),
       WasmImport('hal', 'msg_recv', WasmFunction(
         (int p, int n) => inbox.isEmpty ? 0 : writeStr(p, n, inbox.removeAt(0)),
         params: [i32, i32], results: [i32],
@@ -229,11 +236,17 @@ abstract class WasmHost {
           try {
             db.execute(sql, params(pp, pn));
             return 0;
-          } catch (_) {
+          } catch (e) {
+            _dbError = '$e';
             return -1;
           }
         },
         params: [i32, i32, i32, i32, i32], results: [i32],
+      )),
+      // Why the last statement failed, whichever store it was for.
+      WasmImport('hal', 'db_error', WasmFunction(
+        (int h, int op, int oc) => oc <= 0 ? 0 : writeStr(op, oc, _dbError),
+        params: [i32, i32, i32], results: [i32],
       )),
       WasmImport('hal', 'db_query', WasmFunction(
         (int h, int sp, int sn, int pp, int pn, int op, int oc) {
@@ -249,7 +262,8 @@ abstract class WasmHost {
             final bytes = utf8.encode(jsonEncode(rows));
             if (bytes.length > oc) return -2;
             return writeBytes(op, oc, bytes);
-          } catch (_) {
+          } catch (e) {
+            _dbError = '$e';
             return -1;
           }
         },
@@ -264,6 +278,8 @@ abstract class WasmHost {
       )),
     ];
   }
+
+  String _dbError = '';
 
   List<Object?> params(int p, int n) {
     if (n <= 0) return const [];

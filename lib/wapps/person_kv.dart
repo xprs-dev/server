@@ -3,6 +3,10 @@
  * game, a setting. One zxdb key-value store for the whole station, one entry
  * per callsign and wapp, written a little after the wapp changed something.
  *
+ * Locked with the key of the person (AES-256-GCM), who has to be here for it to
+ * be read: which mails somebody has read is theirs, not the station's. What was
+ * kept before 2026-12-26 is plain, and is locked the next time it is written.
+ *
  * Bounded: an identity costs nothing to make, so what one of them may keep
  * here is small ([most]), and a wapp that keeps more is not kept at all.
  */
@@ -10,6 +14,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:xprs_core/src/profile/key_derivation.dart';
+import 'package:xprs_core/src/profile/profile_crypto.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 // The synchronous database API; zx.dart exports only the isolate-backed one.
 // ignore: implementation_imports
@@ -48,10 +55,15 @@ class PersonKv {
   static String _key(String call, String wapp) => '$call/$wapp';
 
   /// What [wapp] kept for [call].
-  Map<String, Uint8List> load(String call, String wapp) {
-    final s = _open()?.getString(_key(call, wapp));
+  Map<String, Uint8List> load(String call, String wapp, {Uint8List? lock}) {
+    var s = _open()?.getString(_key(call, wapp));
     if (s == null) return const {};
     try {
+      if (s.startsWith(_locked)) {
+        if (lock == null) return const {};
+        final b = GcmBox.fromJson((jsonDecode(s.substring(_locked.length)) as Map).cast<String, dynamic>());
+        s = utf8.decode(KeyDerivation.decryptSync(b.ct, b.mac, lock, b.iv));
+      }
       return {
         for (final e in (jsonDecode(s) as Map<String, dynamic>).entries)
           e.key: base64Decode('${e.value}')
@@ -62,7 +74,7 @@ class PersonKv {
   }
 
   /// [kv] is all of what [wapp] keeps for [call] now.
-  void keep(String call, String wapp, Map<String, Uint8List> kv) {
+  void keep(String call, String wapp, Map<String, Uint8List> kv, {Uint8List? lock}) {
     final store = _open();
     if (store == null) return;
     final k = _key(call, wapp);
@@ -77,8 +89,26 @@ class PersonKv {
       }
       return;
     }
-    if (store.getString(k) != s) store.putString(k, s);
+    if (lock == null) {
+      if (store.getString(k) != s) store.putString(k, s);
+      return;
+    }
+    if (_last[k] == s) return; // locked anew it would never look the same
+    _last[k] = s;
+    if (_last.length > 200) _last.remove(_last.keys.first);
+    final iv = ProfileCrypto.randomBytes(12);
+    final e = KeyDerivation.encryptSync(Uint8List.fromList(utf8.encode(s)), lock, iv);
+    store.putString(k, '$_locked${jsonEncode(GcmBox(iv: iv, ct: e.ciphertext, mac: e.authTag).toJson())}');
   }
+
+  static const String _locked = 'g1:';
+  final Map<String, String> _last = {};
+
+  /// The lock of the person whose private key is [key].
+  static Uint8List lockOf(BigInt key) => Uint8List.fromList(crypto.Hmac(
+          crypto.sha256, utf8.encode('xprs-person-kv-v1'))
+      .convert(utf8.encode(key.toRadixString(16).padLeft(64, '0')))
+      .bytes);
 
   // ---- what every visitor of a wapp shares (keys that begin with `all/`) ----
 
