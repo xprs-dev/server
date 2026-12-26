@@ -387,11 +387,28 @@ void main() {
       unawaited(d.home.sh.run('play dragon'));
       await until(d, 'What kind of fighter');
       await keys(d, '1');
+      if (d == b) {
+        // Who comes second says who brought them, and that one gets a letter
+        // the game writes, signed by the one who plays.
+        await until(d, 'Who told you about this place');
+        final n = aired.length;
+        await keys(d, '2');
+        await pick(d, anna.call);
+        await until(d, '${anna.call} gets a private letter from you about this');
+        final p = XprsPacket.parse(aired.skip(n).last)!;
+        expect((p['f'], p['d']), (ben.call, anna.call));
+        expect(p.has('x'), isTrue, reason: 'sealed');
+        await keys(d, '1');
+      }
       await until(d, 'You are in the town');
     }
+    await until(a, 'wrote to you');
+    a.forget();
+    await keys(a, 'l');
+    await until(a, 'Answer the letter from ${ben.call}');
     final n = aired.length;
     await pick(a, 'The post office');
-    await until(a, 'You have no letters yet');
+    await until(a, RegExp(r'\d\d:\d\d  ' + ben.call + ': Dragon: I am in Greenhill now'));
     a.forget();
     await keys(a, 'l');
     await pick(a, 'Write to ${ben.call}');
@@ -441,8 +458,11 @@ void main() {
 
     await into(a);
     await into(b);
+    await pick(b, 'Nobody. I found it myself');
+    b.forget();
+    b.home.sh.line.feed(Uint8List.fromList(utf8.encode('9')));
     await pick(b, 'The news board');
-    await pick(b, 'See the best players');
+    await pick(b, 'See all players');
     expect(b.seenAll, contains('Benny (${anna.call}): level 1'));
     expect(b.seenAll, contains('. ${ben.call}: level 1'), reason: 'no nickname: the callsign alone');
   }, timeout: const Timeout(Duration(seconds: 60)));
