@@ -42,6 +42,7 @@ import 'package:xprs_core/src/services/station/email/email_listener_io.dart';
 import 'package:xprs_core/src/services/station/email/email_outbound_io.dart'
     show EmailRelay;
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
+import 'package:xprs_core/src/services/terminal/terminal_stats.dart';
 import 'package:xprs_server/wapps/module_child.dart';
 import 'package:xprs_server/watch/incidents.dart';
 import 'package:xprs_server/watch/standstill.dart';
@@ -536,6 +537,7 @@ Future<void> _run(
   XprsTerminal.shelf = ServerWapps.instance;
   PersonKv.instance.path = '${xprsBaseDir()}/wapps-kept/kv.zx';
   XprsTerminal.wapps = ServerWapps.instance.offers;
+  TerminalStats.instance.boards = wappBoards;
   await XprsTerminal.instance
       .configure(
           ssh: config.sshPort,

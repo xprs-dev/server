@@ -34,6 +34,7 @@ import 'package:xprs_core/src/services/xprs/xprs_presence.dart' show xprsAddress
 import 'package:xprs_core/src/services/xprs/xprs_wapp_answers.dart';
 import 'package:xprs_core/src/services/wapps/geoui/geoui_ast.dart';
 import 'package:xprs_core/src/services/wapps/geoui/geoui_parser.dart';
+import 'package:xprs_core/src/services/terminal/terminal_stats.dart';
 import 'package:xprs_core/src/services/wapps/text/text_wapp.dart';
 
 import 'embedded_wapps.dart';
@@ -280,6 +281,32 @@ class ServerWapps implements TextWappShelf {
   }
 }
 
+/// The points people made in the wapps (apps/wapps.md 6.1, "A board of points"):
+/// what a wapp keeps under `all/board/NAME`, a title and then a line for each
+/// person: callsign, points, points of that day, the day.
+List<TerminalBoard> wappBoards() {
+  final out = <TerminalBoard>[];
+  for (final (_, _, v) in PersonKv.instance.sharedUnder('all/board/')) {
+    final lines = const LineSplitter().convert(utf8.decode(v, allowMalformed: true));
+    if (lines.length < 2) continue;
+    out.add((
+      title: lines.first,
+      rows: [
+        for (final l in lines.skip(1))
+          if (l.split(' ') case [final call, final p, final t, final d]
+              when RegExp(r'^X1[A-Z0-9]{2,8}$').hasMatch(call))
+            (
+              call: call,
+              points: int.tryParse(p) ?? 0,
+              today: int.tryParse(t) ?? 0,
+              day: int.tryParse(d) ?? 0
+            )
+      ]
+    ));
+  }
+  return out..sort((a, b) => b.rows.length.compareTo(a.rows.length));
+}
+
 /// A wapp somebody logged in on this server is using: its module in a process
 /// apart (module_process.dart), what it asks answered here as that person.
 class PersonWapp implements TextWapp {
@@ -312,7 +339,7 @@ class PersonWapp implements TextWapp {
   final _Package _pkg;
   final String _id;
   late final ModuleLink _link;
-  bool _closed = false;
+  bool _closed = false, _started = false;
 
   /// The wapp in the package [file], in a folder called [as].
   static Future<PersonWapp> open(String file, XprsPerson who, {String? as}) async {
@@ -356,7 +383,8 @@ class PersonWapp implements TextWapp {
       WappEventBroker.instance.registerEngine(_id, onEvent: _coreNews);
       who.listen(this, _topics, (topic, row) => _link.event(topic, jsonEncode(row)));
       await _link.send(const {'type': 'ready'});
-      if (_topics.contains('xprs.message')) await who.readMail(while_: () => !_closed);
+      _started = true;
+      if (_topics.contains('xprs.message')) await who.readMail(while_: () => !_closed, to: this);
       await _link.settled(); // their mail is in it before they look
     } catch (_) {
       _leave();
@@ -524,10 +552,17 @@ class PersonWapp implements TextWapp {
     Answer json(Object? v) => Answer.text(jsonEncode(v));
     switch (call) {
       case 'event_subscribe':
-        if (_words.contains(a[0])) _topics.add('${a[0]}');
+        if (_words.contains(a[0]) && _topics.add('${a[0]}') && _started && a[0] == 'xprs.message') {
+          // Asked for while they use it (a post office in a game): the letters
+          // held here come now, and `core.mail` says that they were all.
+          unawaited(who
+              .readMail(while_: () => !_closed && _topics.contains('xprs.message'), to: this)
+              .then((_) => _closed ? null : _link.event('core.mail', '{}')));
+        }
         return Answer(
             _news.contains(a[0]) ? WappEventBroker.instance.subscribe(_id, '${a[0]}') : 0);
       case 'event_unsubscribe':
+        _topics.remove('${a[0]}');
         return Answer(WappEventBroker.instance.unsubscribe(_id, '${a[0]}'));
       case 'identity':
         return Answer.text(who.call);

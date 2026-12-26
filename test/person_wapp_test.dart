@@ -19,6 +19,7 @@ import 'package:xprs_core/src/services/terminal/term_line.dart';
 import 'package:xprs_core/src/services/terminal/term_shell.dart';
 import 'package:xprs_core/src/services/terminal/xprs_home.dart';
 import 'package:xprs_core/src/services/wapps/text/text_wapp.dart';
+import 'package:xprs_core/src/services/terminal/terminal_stats.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_index.dart';
@@ -267,6 +268,132 @@ void main() {
     expect(w.elapsedMilliseconds - again, lessThan(1500));
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(a.seenAll, isNot(contains('Which rat is yours')), reason: 'the key that went on picked nothing');
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('the statistics: who was here, how long, and who plays best', () async {
+    PersonKv.instance.path = '${dir.path}/kv.zx';
+    addTearDown(() => PersonKv.instance
+      ..close()
+      ..path = null);
+    var now = DateTime.utc(2026, 12, 26, 12).millisecondsSinceEpoch;
+    final st = TerminalStats.instance
+      ..nowMs = (() => now)
+      ..boards = wappBoards
+      ..init('${dir.path}/stats.zx');
+    addTearDown(() => st
+      ..close()
+      ..boards = (() => const [])
+      ..nowMs = (() => DateTime.now().millisecondsSinceEpoch));
+    void stay(Person p, int minutes, {bool leave = true}) {
+      final v = st.enter(p.call);
+      for (var i = 0; i < minutes; i++) {
+        now += 60000;
+        v.touch();
+      }
+      if (leave) v.end();
+    }
+
+    stay(anna, 12);
+    final idle = st.enter(eve.call); // a window left open all night
+    now += 9 * 3600 * 1000;
+    idle.touch();
+    idle.end();
+    stay(ben, 3);
+    final day = now ~/ 86400000;
+    PersonKv.instance.keepShared('games', 'all/board/dragon',
+        utf8.encode('Dragon\n${ben.call} 900 120 $day\n${anna.call} 4000 50 ${day - 1}\nrubbish\nX1!!!! 9 9 9'));
+    PersonKv.instance.keepShared('games', 'all/board/rats', utf8.encode('Rats\n${ben.call} 30 30 $day'));
+    a.home.sh.width = 60;
+    final all = await a.type('cd stats');
+    expect(all, contains('Best players today'));
+    expect(all, matches(RegExp('1\\. ${ben.call} \\.+ 150 points')));
+    expect(all, matches(RegExp('1\\. ${anna.call} \\.+ 12 min')));
+    expect(all, isNot(contains(eve.call)), reason: 'an open window is no visit');
+    expect(await a.type('ls'), allOf(contains('visitors'), contains('games'), contains('numbers')));
+    final games = await a.type('cat games');
+    expect(games, matches(RegExp('Dragon, best of all time\\r\\n +1\\. ${anna.call} \\.+ 4000 points')));
+    expect(await a.type('cat visitors'), contains('9 hours ago'));
+    expect(await a.type('cat numbers'), matches(RegExp(r'People today \.+ 2')));
+    expect(await a.type('cat nothing'), contains('No such file'));
+    expect(await a.type('set games 1'), contains('only for reading'));
+    // The billboard at the login, without the one who reads it.
+    final board = st.billboard(b.home.sh, ben.call);
+    expect(board, allOf(contains(anna.call), contains('Best players today'), contains('150 points')));
+    expect('\n'.allMatches(board).length, lessThan(10));
+    // Off the lists, and still counted.
+    expect(await b.type('ls settings'), contains('listed'));
+    expect(await b.type('set settings/listed off'), contains('Saved'));
+    expect(st.billboard(a.home.sh, anna.call), isNot(contains(ben.call)));
+    expect(await a.type('cat games'), isNot(contains(ben.call)));
+    expect(await a.type('cat numbers'), matches(RegExp(r'People today \.+ 2')));
+    // Kept over a restart.
+    st.init('${dir.path}/stats.zx');
+    expect(st.listed(ben.call), isFalse);
+    expect(st.time(5).first, (anna.call, 720));
+    for (final w in [30, 40, 80]) {
+      a.home.sh.width = w;
+      for (final f in TerminalStats.files.keys) {
+        for (final l in (await a.type('cat $f')).split('\n')) {
+          expect(l.trimRight().runes.length, lessThanOrEqualTo(w), reason: '$f at $w: $l');
+        }
+      }
+    }
+  });
+
+  test('a letter to another player: sealed, read in the post office, and the '
+      'other one is told', () async {
+    PersonKv.instance.path = '${dir.path}/kv.zx';
+    addTearDown(() => PersonKv.instance
+      ..close()
+      ..path = null);
+    Future<void> until(Desk d, Pattern w) async {
+      for (var i = 0; i < 300 && !d.seenAll.contains(w); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(d.seenAll, contains(w));
+    }
+
+    Future<void> keys(Desk d, String k) async {
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      d.home.sh.line.feed(Uint8List.fromList(utf8.encode(k)));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+
+    Future<void> pick(Desk d, String words) async {
+      if (!RegExp(r'\d\. [^\d]*?' + RegExp.escape(words)).hasMatch(d.seenAll)) await keys(d, '9');
+      await until(d, words);
+      await keys(d, RegExp(r'(\d)\. [^\d]*?' + RegExp.escape(words)).allMatches(d.seenAll).last[1]!);
+    }
+
+    for (final d in [a, b]) {
+      await d.type('cd games');
+      unawaited(d.home.sh.run('play dragon'));
+      await until(d, 'What kind of fighter');
+      await keys(d, '1');
+      await until(d, 'You are in the town');
+    }
+    final n = aired.length;
+    await pick(a, 'The post office');
+    await until(a, 'You have no letters yet');
+    a.forget();
+    await keys(a, 'l');
+    await pick(a, 'Write to ${ben.call}');
+    await until(a, 'Your private letter to ${ben.call}');
+    await keys(a, 'Shall we rob the camp tonight?\r');
+    await until(a, 'Your letter is on its way to ${ben.call}');
+    final p = XprsPacket.parse(aired.skip(n).last)!;
+    expect(p['d'], ben.call);
+    expect(p.has('x'), isTrue, reason: 'sealed');
+    expect(aired.last, isNot(contains('rob the camp')));
+    await until(b, 'wrote to you');
+    b.forget();
+    await keys(b, 'l');
+    await pick(b, 'The post office');
+    await until(b, RegExp(r'\d\d:\d\d  ' + anna.call + ': Shall we rob the camp tonight'));
+    a.forget();
+    await keys(a, 'l');
+    await pick(a, 'Go to the post office');
+    await until(a, 'You to ${ben.call}: Shall we rob the camp');
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('a player is named with the nickname of their profile', () async {

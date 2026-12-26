@@ -87,6 +87,22 @@ class PersonKv {
 
   static String _all(String wapp, String key) => '*/$wapp/$key';
 
+  /// What all visitors of a wapp share under keys that begin with [prefix], of
+  /// every wapp: (wapp, key, value).
+  List<(String, String, Uint8List)> sharedUnder(String prefix) {
+    final out = <(String, String, Uint8List)>[];
+    for (final e in _open()?.scan() ?? const <ZxKvEntry>[]) {
+      final k = e.keyString;
+      if (!k.startsWith('*/')) continue;
+      final cut = k.indexOf('/', 2);
+      if (cut < 0 || !k.startsWith(prefix, cut + 1)) continue;
+      try {
+        out.add((k.substring(2, cut), k.substring(cut + 1), base64Decode(e.valueString)));
+      } catch (_) {}
+    }
+    return out;
+  }
+
   /// The value all visitors of [wapp] share under [key].
   Uint8List? shared(String wapp, String key) {
     if (key.length > longestKey) return null;
