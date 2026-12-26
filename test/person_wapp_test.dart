@@ -73,7 +73,14 @@ class Desk {
     return '$_all';
   }
 
+  final raw = StringBuffer();
+  void forget() {
+    seen;
+    _all.clear();
+  }
+
   String get seen {
+    raw.write(_out);
     final s = '$_out'.replaceAll(RegExp(r'\x1b\[[0-9;]*[A-Za-z]'), '');
     _out.clear();
     _all.write(s);
@@ -197,6 +204,69 @@ void main() {
     expect(a.home.sh.path, '/chat/global');
     expect(await a.type('cd ..'), isNot(contains('Type cd global')));
   });
+
+  test('the rats run in time: start, run, finish, result; a key goes on', () async {
+    final sh = a.home.sh..color = true;
+    final w = Stopwatch()..start();
+    Future<int> until(Pattern words, {int most = 6000}) async {
+      final from = w.elapsedMilliseconds;
+      while (!a.seenAll.contains(words)) {
+        if (w.elapsedMilliseconds - from > most) fail('$words did not come: ${a.seenAll}');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      return w.elapsedMilliseconds;
+    }
+
+    Future<void> keys(String k) async {
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      sh.line.feed(Uint8List.fromList(utf8.encode(k)));
+    }
+
+    // The choice with [words] in it, by the number before it.
+    Future<void> pick(String words) async {
+      await until(words);
+      await keys(RegExp(r'(\d)\. [^\d]*?' + RegExp.escape(words)).allMatches(a.seenAll).last[1]!);
+    }
+
+    await a.type('cd games');
+    unawaited(sh.run('play dragon'));
+    await until('What kind of fighter');
+    await keys('1');
+    await pick('The tavern');
+    await pick('Rat race');
+    await until('Which rat is yours');
+    await keys('1');
+    await until('How much gold do you put');
+    await keys('10\r');
+    final start = await until('The rats are at the start.');
+    expect(a.seenAll, isNot(contains('The rats run!')));
+    final run = await until('The rats run!');
+    expect(a.seenAll, isNot(contains('The finish!')));
+    final finish = await until('The finish!');
+    expect(a.seenAll, isNot(contains(RegExp(r'You (get|lose) \d+ gold\.'))));
+    final paid = await until(RegExp(r'You (get|lose) \d+ gold\.'));
+    expect(run - start, inInclusiveRange(2300, 3500));
+    expect(finish - run, inInclusiveRange(2300, 3500));
+    expect(paid - finish, inInclusiveRange(1300, 2500));
+    // Drawn in the same place: eleven lines and an empty one.
+    expect('${a.raw}', contains('\x1b[12A\r\x1b[J'));
+
+    // Once more, impatient: every key ends one wait and chooses nothing.
+    await pick('Next race');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await keys('1');
+    await until('How much gold do you put');
+    a.forget();
+    await keys('10\r');
+    final again = await until('The rats are at the start.');
+    for (final Pattern next in ['The rats run!', 'The finish!', RegExp(r'You (get|lose) \d+ gold\.')]) {
+      sh.line.feed(Uint8List.fromList(utf8.encode('1')));
+      await until(next);
+    }
+    expect(w.elapsedMilliseconds - again, lessThan(1500));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(a.seenAll, isNot(contains('Which rat is yours')), reason: 'the key that went on picked nothing');
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('one message a minute, kept over a new login', () async {
     await a.type('cd chat/global');
