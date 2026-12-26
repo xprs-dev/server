@@ -91,3 +91,18 @@ as long as the login. Games keeps a character there.
 A key that begins with `all/` is one value for every visitor of that wapp
 (`PersonKv.shared` / `keepShared`, at most 16 KB): the module asks the server
 for it each time (`kv_all`), so the players of a game see each other.
+
+
+### What filled the memory (tool/memwatch/)
+
+`xprs-memwatch` is a small program beside the server (its unit file is next to
+it). It asks the kernel once a second how much program memory the server has,
+and above 800 MB writes a report to `/var/lib/xprs-memwatch` (root only): the
+largest objects of the Dart heap, the classes that take most, and for a long
+text its shape with every letter and digit masked. Never the text: the memory
+holds what people wrote and may hold a visitor's nsec. The server stands still
+for at most four seconds, not more often than every ten minutes.
+
+`xprs-memwatch --now PID DIRECTORY` writes a report of any Dart program at
+once (the bench). The class numbers it knows are those of Dart 3.13 on x86-64;
+a new SDK may move them (`CID_` at the top of the source).

@@ -1,0 +1,26 @@
+[Unit]
+Description=Writes down what fills the memory of xprs-server when it takes too much
+After=xprs-server.service
+
+[Service]
+ExecStart=/usr/local/sbin/xprs-memwatch xprs-server.service 800 /var/lib/xprs-memwatch
+StateDirectory=xprs-memwatch
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=60
+# It reads another program's memory: it may do that, stop and continue it, and
+# nothing else. No network, so nothing it reads can leave the machine.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_KILL CAP_DAC_READ_SEARCH
+NoNewPrivileges=true
+PrivateNetwork=true
+RestrictAddressFamilies=none
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=64M
+MemorySwapMax=0
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -133,6 +133,11 @@ class Station {
         (Object e) => LogService.instance.add('bots: not started: $e')));
     // The archiver its administrator runs: the same wiring as a phone's
     // (StationHost.run): mesh settings, rooms shared with other stations.
+    // Its own maps first: listed after the hubs answered (12 to 19 s), the
+    // first visitors made it search other stations for a map it holds. A
+    // folder never hashed before takes longer than this and is listed when
+    // it is ready.
+    await _listShared().timeout(const Duration(seconds: 3), onTimeout: () {});
     StationHost.instance.run(_api ??= _webChatApi());
     // The collections this station follows: it asks their holders what
     // changed, on its own slow cadence and when they come into reach.
@@ -206,18 +211,30 @@ class Station {
     _collections.addAll(await serving);
   }
 
+  late final List<XprsSharedFolder> _shared = [
+    for (final d in config.shareDirs)
+      XprsSharedFolder(d,
+          indexDir: '${Platform.environment['HOME'] ?? '.'}/.local/share/xprs/shared-folders'),
+  ];
+
+  /// Holds what the shared folders have in them; nothing is published yet.
+  Future<void> _listShared() async {
+    for (final f in _shared) {
+      try {
+        await f.list();
+      } catch (e) {
+        LogService.instance.add('shared folder ${f.dir}: $e');
+      }
+    }
+  }
+
   /// `share_dirs`: each directory held, served and published as a folder
   /// (the core's XprsSharedFolder), looked at again every hour for files
   /// added or replaced (the maps job runs monthly).
   void _shareFolders() {
     if (config.shareDirs.isEmpty) return;
-    final home = Platform.environment['HOME'] ?? '.';
-    final folders = [
-      for (final d in config.shareDirs)
-        XprsSharedFolder(d, indexDir: '$home/.local/share/xprs/shared-folders'),
-    ];
     Future<void> all() async {
-      for (final f in folders) {
+      for (final f in _shared) {
         await f.refresh();
       }
     }
