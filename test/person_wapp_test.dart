@@ -428,6 +428,19 @@ void main() {
     await keys(a, 'l');
     await pick(a, 'Go to the post office');
     await until(a, 'You to ${ben.call}: Shall we rob the camp');
+    // 0 goes back one step at a time; only from the town it leaves the game.
+    a.forget();
+    await keys(a, '0');
+    await until(a, 'You are in the town');
+    await pick(a, 'The news board');
+    await pick(a, 'The Hall of Heroes');
+    await until(a, '0 back');
+    a.forget();
+    await keys(a, '0');
+    await until(a, 'You are in the town');
+    a.forget();
+    await keys(a, '0');
+    await until(a, 'Your game is saved');
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('a player is named with the nickname of their profile', () async {
