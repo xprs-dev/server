@@ -18,6 +18,7 @@ import 'package:xprs_core/src/services/station/station_guest.dart';
 import 'package:xprs_core/src/services/terminal/term_line.dart';
 import 'package:xprs_core/src/services/terminal/term_shell.dart';
 import 'package:xprs_core/src/services/terminal/xprs_home.dart';
+import 'package:xprs_core/src/services/wapps/text/text_wapp.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_index.dart';
@@ -48,9 +49,9 @@ class Person {
 
 /// A person at a terminal: types lines, reads what came out since.
 class Desk {
-  Desk(this.who, WebChatApi api, {int Function()? nowMs}) {
+  Desk(this.who, WebChatApi api, {int Function()? nowMs, TextWappShelf? shelf}) {
     me = XprsPerson(who.call, who.key, api: api, nowMs: nowMs);
-    home = XprsHome(me, ServerWapps.instance.offers);
+    home = XprsHome(me, ServerWapps.instance.offers, shelf: shelf);
     home.sh = TermShell(
         user: who.call,
         host: 'x3test',
@@ -111,6 +112,9 @@ void main() {
     aired = [];
     dir = Directory.systemTemp.createTempSync('person_wapp_');
     XprsArchive.instance.init('${dir.path}/archive.zx');
+    ServerWapps.instance
+      ..folder = Directory('${dir.path}/wapps')
+      ..supply();
     XprsArchive.instance.keyResolver = (c) => {
           for (final p in [anna, ben, eve]) p.call: p.pub
         }[c.toUpperCase()];
@@ -157,9 +161,9 @@ void main() {
   test('its rooms are folders; one says something, the other sees it at once '
       'and answers', () async {
     expect(await a.type('ls'), allOf(contains('chat/'), contains('settings/')));
-    expect(await a.type('ls chat'), contains("'Global chat'/"));
+    expect(await a.type('ls chat'), allOf(contains('global/'), contains('regional/'), contains('local/'), isNot(contains(' chat'))));
     await a.type('cd chat/global');
-    expect(a.home.sh.path, '/chat/Global chat');
+    expect(a.home.sh.path, '/chat/global');
     await b.type('cd chat/global');
     b.seen;
     final said = await a.type("it is 5 o'clock, \"isn't\" it?");
@@ -236,7 +240,7 @@ void main() {
       await settle();
     }
     expect(a.seenAll, contains('works again'));
-    expect(a.home.sh.path, '/chat/Global chat');
+    expect(a.home.sh.path, '/chat/global');
     clock += 60000;
     expect(await a.type('after'), contains('after'));
     // The other one noticed nothing but the words.
@@ -300,7 +304,7 @@ void main() {
       '#PORTO': g('#PORTO', posts: 12),
     });
     addTearDown(XprsGroupRanking.instance.debugReset);
-    // From the first folder, before anything was opened.
+    await a.type('cd chat');
     final top = await a.type('groups');
     expect(top, contains('Most active public groups'));
     expect(top.indexOf('PORTUGAL'), lessThan(top.indexOf('PORTO ')));
@@ -320,6 +324,7 @@ void main() {
     // Anna comes back another time: her own words are there too.
     a.home.close();
     a = Desk(anna, api, nowMs: () => clock);
+    await a.type('cd chat');
     expect(await a.type('open #portugal'), contains('hello group'));
     expect(b.home.sh.path, '/chat/#PORTUGAL');
     // Lost and opened again: in the same group.
@@ -336,7 +341,8 @@ void main() {
   test('Status: post, read, reply, like, correct and take back, as in the '
       'chat', () async {
     expect(await a.type('ls'), contains('status/'));
-    // From the first folder, and signed by the person, not by the station.
+    // Signed by the person, not by the station.
+    await a.type('cd status');
     await a.type('post Good morning from the hill');
     final p = XprsPacket.parse(aired.last)!;
     expect([p.type, p['f'], p['m']], ['status', anna.call, 'Good morning from the hill']);
@@ -418,28 +424,101 @@ void main() {
     expect(a.seen, isNot(contains('hello feed')), reason: 'she is in the chat');
     expect(await a.type('cd /status'), allOf(contains('hello feed'), isNot(contains('hello chat'))));
     clock += 60000;
-    // From here as from anywhere, for her alone.
+    // A command of Chat works in Chat: here it is only said where, and the
+    // words go nowhere.
+    final n = aired.length;
+    expect(await b.type('msg ${anna.call} for you alone'), contains('msg works in the folder chat. Type cd /chat first.'));
+    expect(aired, hasLength(n));
+    await b.type('cd /chat');
     await b.type('msg ${anna.call} for you alone');
     expect(XprsPacket.parse(aired.last)!['d'], anna.call);
-    expect(b.home.sh.path, '/status', reason: 'he stays where he is');
     await settle();
     expect(a.seen, contains('wrote to you'), reason: 'told in Status as well');
   });
 
-  test('told of a private message with nothing open; commands and Tab from the '
-      'first folder', () async {
+  test('told of a private message with nothing open; the first folder has no '
+      'commands of a wapp', () async {
+    await a.type('cd chat');
     await a.type('msg ${ben.call} are you there');
     await settle();
     XprsPersons.instance.offer(XprsPacket.parse(aired.last)!, bearer: 'lan'); // once more
     await settle();
     expect('wrote to you'.allMatches(b.seenAll).length, 1);
-    expect(b.seenAll, contains('${anna.call} wrote to you. Type message ${anna.call}'));
+    expect(b.seenAll, contains('${anna.call} wrote to you. Type cd /chat to read it.'));
+    await b.type('cd /chat');
+    expect(await b.type('ls'), contains(anna.call));
     expect(await b.type('msg ${anna.call}'), contains('are you there'));
     final c = Desk(eve, api);
     addTearDown(c.home.close);
-    expect((await c.tab('gro')).options, ['groups']);
-    expect((await c.tab('groups m')).options, ['members']);
-    expect(await c.type('help'), allOf(contains('groups'), contains('message')));
+    for (final w in ['play dragon', 'groups', 'post hello', 'node X3NEAR', 'open #GLOBAL', 'message ${ben.call} hi']) {
+      expect(await c.type(w), contains('works in the folder'), reason: w);
+      expect(c.home.sh.path, '/', reason: w);
+    }
+    expect((await c.tab('gro')).options, isEmpty);
+    expect(await c.type('help'), allOf(isNot(contains('groups')), isNot(contains('message CALLSIGN')), isNot(contains('play'))));
+    expect(c.home.firstSteps.keys, everyElement(startsWith('cd ')));
+  });
+
+  test('settings show the nsec when it is asked for, and only then', () async {
+    final nsec = NostrCrypto.encodeNsec(anna.key.toRadixString(16).padLeft(64, '0'));
+    expect(await a.type('ls settings'), allOf(contains('cat nsec'), isNot(contains('nsec1'))));
+    expect(await a.type('ls -l settings'), isNot(contains('nsec1')));
+    expect((await a.type('cat settings/nsec')).trim(), nsec);
+    await a.type('cd settings');
+    expect((await a.type('cat nsec')).trim(), nsec);
+    expect(await a.type('set nsec something'), contains('cannot be changed'));
+    expect(aired.join(), isNot(contains('nsec1')));
+  });
+
+  test('an owner unloads and loads a wapp; others have no such folder', () async {
+    expect(await b.type('ls settings'), isNot(contains('wapps')));
+    expect(await b.type('set settings/wapps/games off'), contains('No such file'));
+    final o = Desk(eve, api, shelf: ServerWapps.instance);
+    addTearDown(o.home.close);
+    expect(await o.type('ls settings/wapps'), allOf(contains(RegExp(r'games .*on')), contains('Games')));
+    await b.type('cd games');
+    expect(await o.type('set settings/wapps/games off'), contains('Saved'));
+    expect(await o.type('ls /'), isNot(contains('games/')));
+    expect(await o.type('ls settings/wapps'), contains(RegExp(r'games .*off')));
+    expect(await o.type('cd /games'), contains('No such folder'));
+    // Somebody was in it: told, and back in the first folder.
+    await b.type('ls');
+    await settle();
+    expect(b.seenAll, contains('games was unloaded from this station'));
+    expect(b.home.sh.path, '/');
+    expect((await o.tab('set settings/wapps/games o')).options, ['off', 'on']);
+    expect(await o.type('set settings/wapps/games on'), contains('Saved'));
+    await b.type('cd /games');
+    expect(b.home.sh.path, '/games');
+    expect(await b.type('look'), contains('No game is open'));
+  });
+
+  test('the program brings its wapps once: deleted stays deleted, off stays off, '
+      'a newer one of the owner stays', () {
+    final d = ServerWapps.instance.folder!;
+    File f(String n) => File('${d.path}/$n');
+    expect(f('games.wapp').existsSync(), isTrue);
+    f('games.wapp').deleteSync();
+    expect(ServerWapps.instance.turn('mesh', false), isNull);
+    f('chat.wapp').writeAsBytesSync([1]);
+    ServerWapps.instance.supply();
+    expect(f('games.wapp').existsSync(), isFalse);
+    expect(f('mesh.wapp').existsSync(), isFalse);
+    expect(f('mesh.wapp.off').existsSync(), isTrue);
+    expect(f('chat.wapp').lengthSync(), 1);
+    // A program with newer ones: what is there is renewed, in its state.
+    f('supplied.json').writeAsStringSync('{"games":"0.0.1","chat":"0.0.1","mesh":"0.0.1","social":"0.0.1"}');
+    f('mesh.wapp.off').writeAsBytesSync([1]);
+    ServerWapps.instance.supply();
+    expect(f('games.wapp').existsSync(), isFalse, reason: 'deleted');
+    expect(f('mesh.wapp').existsSync(), isFalse);
+    expect(f('mesh.wapp.off').lengthSync(), greaterThan(1000));
+    expect(f('chat.wapp').lengthSync(), greaterThan(1000));
+    expect(ServerWapps.instance.add(f('nothing.wapp')), contains('no file'));
+    expect(ServerWapps.instance.add(f('supplied.json')), contains('a wapp is a file like'));
+    final mine = File('${dir.path}/games-9.0.0.wapp')..writeAsBytesSync(embeddedWapp('games')!);
+    expect(ServerWapps.instance.add(mine), isNull);
+    expect([for (final w in ServerWapps.instance.all) if (w.on) w.name], ['chat', 'games', 'social']);
   });
 
   test('inside a room msg is never said to everybody', () async {
@@ -452,35 +531,32 @@ void main() {
       expect(XprsPacket.parse(w)!['d'], ben.call);
       expect(w, isNot(contains('secret')));
     }
-    expect(a.home.sh.path, '/chat/Global chat');
+    expect(a.home.sh.path, '/chat/global');
     // Ordinary sentences stay sentences.
     clock += 60000;
     expect(await a.type('open the window please'), contains('open the window'));
   });
 
-  test('one person, by callsign, from anywhere; and an answer',
+  test('one person, by callsign, from the folder of Chat; and an answer',
       () async {
     expect(await b.type('set settings/name Benny'), contains('Saved'));
+    await a.type('cd chat');
     expect(await a.type('msg'), contains('Example'));
     // A name is not an address: anybody may wear it.
     final n = aired.length;
     expect(await a.type('msg benny shall we meet at five'), contains('Please use a callsign'));
     expect(aired, hasLength(n));
     expect(await a.type('find benny'), contains(ben.call));
-    // From a folder of another wapp, which lists it and stays open.
-    await a.type('cd /mesh');
-    expect(await a.type('help'), allOf(contains('From every folder'), contains('message CALLSIGN')));
     expect((await a.tab('mess')).options, ['message']);
     expect((await a.tab('message ${ben.call.substring(0, 5)}')).options, [ben.call]);
     final said = await a.type('message ${ben.call.toLowerCase()} shall we meet at five');
-    expect(a.home.sh.path, '/mesh');
+    expect(a.home.sh.path, '/chat');
     expect(said, contains('Sent to ${ben.call}'));
     final p = XprsPacket.parse(aired.last)!;
     expect(p['d'], ben.call);
     expect(p.has('x'), isTrue, reason: 'sealed');
-    // He is told where he is, and answers from there.
     await settle();
-    await b.type('cd chat');
+    await b.type('cd /chat');
     final back = await b.type('msg ${anna.call.toLowerCase()} yes');
     expect(back, contains('Sent to ${anna.call}'));
     expect(b.home.sh.path, '/chat');
@@ -492,10 +568,6 @@ void main() {
     clock += 60000;
     expect(await a.type('message ${ben.call} see you'),
         allOf(contains('see you'), isNot(contains('Sent to'))), reason: 'in it already');
-    await a.type('cd /settings');
-    clock += 60000;
-    expect(await a.type('message ${ben.call} from settings'), contains('Sent to ${ben.call}'));
-    expect(a.home.sh.path, '/settings');
     clock += 60000;
     expect(await b.type('msg ${ben.call} me'), contains('That is you'));
   });
@@ -538,7 +610,7 @@ void main() {
       return aired.length == n ? null : XprsPacket.parse(aired.last)!['m'];
     }
 
-    expect(a.home.sh.prompt(), 'Global chat> ');
+    expect(a.home.sh.prompt(), 'global> ');
     for (final w in [
       'hello there', 'like that idea', 'reply when you can', 'cd is an old thing', //
       'who is there?', 'open the door', 'exit the building', 'say it again',
@@ -599,7 +671,7 @@ void main() {
   test('Tab knows the rooms, the actions and the options of a wapp', () async {
     await a.type('cd chat');
     Future<List<String>> tab(String s) async => (await a.tab(s)).options;
-    expect(await tab('cd glo'), ["'Global chat'/"]);
+    expect(await tab('cd glo'), ['global/']);
     expect(await tab('newg'), isEmpty, reason: 'a group is founded on a phone');
     expect(await tab('open #gl'), ['#GLOBAL']);
     expect(await tab('open x1'), isEmpty);
@@ -714,7 +786,7 @@ void main() {
     await a.home.sh.run('ls');
     final chat = '${a._out}';
     a.home.sh.color = false;
-    expect(chat, contains("\x1b[1;34m'Global chat'/\x1b[0m"), reason: 'blue goes in');
+    expect(chat, contains('\x1b[1;34mglobal/\x1b[0m'), reason: 'blue goes in');
     expect(chat, isNot(contains('newgroup')), reason: 'only what works here');
   });
 
@@ -851,10 +923,11 @@ void main() {
     expect(await a.type('ls /mesh/nearby'),
         allOf(contains(RegExp(r'X3NEAR/.*LAN')), contains(RegExp(r'X1PHNE/.*Bluetooth'))));
 
-    // From anywhere, and in Mesh its own `find`.
+    // In Mesh only, and its own `find`.
     await a.type('cd /');
-    expect(await a.type('node x3near'), contains('1.4.0'));
+    expect(await a.type('node x3near'), contains('node works in the folder mesh'));
     await a.type('cd /mesh');
+    expect(await a.type('node x3near'), contains('1.4.0'));
     expect(await a.type('find hill'), contains('relayed/X3HILL/'));
     expect(await a.type('find zeppelin'), contains('No station matches'));
     expect(await a.type('hello all'), contains('Unknown command'));
@@ -887,12 +960,7 @@ void main() {
   });
 
   test('a package put in the folder is a wapp more; taken away, one less', () async {
-    final d = Directory.systemTemp.createTempSync('wapps_');
-    addTearDown(() {
-      ServerWapps.instance.folder = null;
-      d.deleteSync(recursive: true);
-    });
-    ServerWapps.instance.folder = d;
+    final d = ServerWapps.instance.folder!;
     final f = File('${d.path}/second-1.0.0.wapp')..writeAsBytesSync(embeddedWapp('chat')!);
     File('${d.path}/broken.wapp').writeAsStringSync('nothing');
     expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'games', 'mesh', 'second', 'status']);

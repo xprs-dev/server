@@ -31,10 +31,11 @@ const commands = <String, String>{
   'collection':
       'write or read a collection (a sealed .zx), signed as the station: collection help',
   'bot': 'the bots this station runs, with the service stopped: bot help',
+  'wapps': 'the wapps of the terminal: wapps load NAME or FILE.wapp, wapps unload NAME',
 };
 
 /// Commands that take any number of arguments after their name.
-const _withArguments = {'collection', 'bot'};
+const _withArguments = {'collection', 'bot', 'wapps'};
 
 /// Commands that take one argument after their name.
 const _withArgument = {'names-release'};

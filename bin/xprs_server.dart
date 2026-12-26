@@ -171,6 +171,7 @@ Future<void> _main(List<String> argv) async {
     return _collection(inv, config, argv, configPath);
   }
   if (inv.command == 'bot') return _bot(inv, config, argv, configPath);
+  if (inv.command == 'wapps') return _wapps(inv, config, argv, configPath);
   await _run(config, argv, configPath);
 }
 
@@ -525,9 +526,14 @@ Future<void> _run(
 
   // The SSH door (core XprsTerminal, the app docs/plan-ssh.md), as
   // the config says.
-  // Wapps in the terminal: what is in this folder, beside the built in ones.
-  ServerWapps.instance.folder =
-      Directory('${xprsBaseDir()}/wapps');
+  // Wapps in the terminal: what is in this folder.
+  ServerWapps.instance.folder = Directory('${xprsBaseDir()}/wapps');
+  try {
+    ServerWapps.instance.supply();
+  } on FileSystemException catch (e) {
+    LogService.instance.add('terminal: the wapps were not written: $e');
+  }
+  XprsTerminal.shelf = ServerWapps.instance;
   PersonKv.instance.path = '${xprsBaseDir()}/wapps-kept/kv.zx';
   XprsTerminal.wapps = ServerWapps.instance.offers;
   await XprsTerminal.instance
@@ -872,6 +878,41 @@ Future<void> _bot(
   await ProfileService.instance.load();
   exitCode = await runBotCli(inv.arguments);
   XprsBotArchive.closeAll();
+}
+
+/// `xprs-server wapps [load NAME|FILE | unload NAME]`: the wapps of the
+/// terminal. The running server sees the change by itself.
+Future<void> _wapps(
+  Invocation inv,
+  ServerConfig config,
+  List<String> argv,
+  String? configPath,
+) async {
+  final dataDir = config.dataDir;
+  if (dataDir != null &&
+      dataDir != Platform.environment['HOME'] &&
+      Platform.environment[_childMark] == null) {
+    exit(await _relaunch(dataDir, argv, configPath));
+  }
+  await initStorageRoot();
+  final w = ServerWapps.instance..folder = Directory('${xprsBaseDir()}/wapps');
+  final a = inv.arguments;
+  String? why;
+  if (a.length == 2 && a[0] == 'load') {
+    why = a[1].endsWith('.wapp') ? w.add(File(a[1])) : w.turn(a[1], true);
+  } else if (a.length == 2 && a[0] == 'unload') {
+    why = w.turn(a[1], false);
+  } else if (a.isNotEmpty) {
+    why = 'wapps, wapps load NAME, wapps load FILE.wapp or wapps unload NAME';
+  }
+  if (why != null) {
+    stderr.writeln(why);
+    exitCode = 1;
+    return;
+  }
+  for (final e in w.all) {
+    stdout.writeln('${e.on ? 'loaded  ' : 'unloaded'}  ${e.name.padRight(12)} ${e.info}');
+  }
 }
 
 Future<void> _sign(ServerConfig config) async {

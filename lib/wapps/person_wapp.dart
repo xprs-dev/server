@@ -84,12 +84,12 @@ class _Package {
   }
 }
 
-/// The wapps this server offers in its terminal: the packages in [folder]
-/// (the same `.wapp` files the app installs), and those built into the
-/// program. Read at each login, so a package put there or taken away is a
-/// wapp more or less, without a restart; one in the folder replaces the built
-/// in one of the same name.
-class ServerWapps {
+/// The wapps this server offers in its terminal: the packages in [folder], the
+/// same `.wapp` files the app installs, and no others. A package put there is
+/// loaded, one taken away or named `.wapp.off` is not, without a restart. The
+/// program brings a few along and puts them there ([supply]); from then on they
+/// are files like any other.
+class ServerWapps implements TextWappShelf {
   ServerWapps._();
   static final ServerWapps instance = ServerWapps._();
 
@@ -103,20 +103,128 @@ class ServerWapps {
   /// A wapp is named by its file: `chat.wapp`, `chat-0.10.88.wapp`.
   static final RegExp _file = RegExp(r'^([a-z0-9][a-z0-9_]*)(-[0-9.]+)?\.wapp$');
 
+  /// The packages in [folder] by name, loaded or [off].
+  Map<String, File> _files({bool off = false}) {
+    final d = folder, end = off ? '.off' : '';
+    final out = <String, File>{};
+    if (d == null || !d.existsSync()) return out;
+    for (final f in d.listSync().whereType<File>().toList()
+      ..sort((a, b) => a.path.compareTo(b.path))) {
+      final file = f.uri.pathSegments.last;
+      if (!file.endsWith('.wapp$end')) continue;
+      final name = _file.firstMatch(file.substring(0, file.length - end.length))?[1];
+      if (name != null) out[name] = f;
+    }
+    return out;
+  }
+
+  /// Puts the wapps the program brings into [folder]: each once, and again
+  /// when the program brings a newer one than the file is. One that was
+  /// deleted stays deleted, one that is off stays off.
+  void supply() {
+    final d = folder;
+    if (d == null) return;
+    d.createSync(recursive: true);
+    final note = File('${d.path}/supplied.json');
+    var had = <String, dynamic>{};
+    try {
+      had = jsonDecode(note.readAsStringSync()) as Map<String, dynamic>;
+    } catch (_) {}
+    final on = _files(), off = _files(off: true);
+    final brings = {for (final n in embeddedWapps) n: _version(embeddedWapp(n)!)};
+    for (final MapEntry(key: n, value: v) in brings.entries) {
+      if (had[n] == v) continue;
+      final f = on[n] ?? off[n];
+      if (f == null && had.containsKey(n)) continue;
+      if (f != null && !_newer(v, _version(f.readAsBytesSync()))) continue;
+      _put(f ?? File('${d.path}/$n.wapp'), embeddedWapp(n)!);
+      LogService.instance.add('terminal: wapp $n $v');
+    }
+    if (jsonEncode(had) != jsonEncode(brings)) _put(note, utf8.encode(jsonEncode(brings)));
+  }
+
+  static void _put(File f, List<int> bytes) {
+    final t = File('${f.path}.new')..writeAsBytesSync(bytes, flush: true);
+    t.renameSync(f.path);
+  }
+
+  static String _version(List<int> package) {
+    try {
+      return '${_Package._json(ZipDecoder().decodeBytes(package), 'manifest.json')?['version'] ?? ''}';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static bool _newer(String a, String b) {
+    List<int> n(String s) => [for (final p in s.split('.')) int.tryParse(p) ?? 0];
+    final x = n(a), y = n(b);
+    for (var i = 0; i < x.length || i < y.length; i++) {
+      final p = i < x.length ? x[i] : 0, q = i < y.length ? y[i] : 0;
+      if (p != q) return p > q;
+    }
+    return false;
+  }
+
+  @override
+  List<({String name, bool on, String info})> get all {
+    final on = _files(), off = _files(off: true)..removeWhere((n, _) => on.containsKey(n));
+    return [
+      for (final MapEntry(key: n, value: f) in {...on, ...off}.entries)
+        (name: n, on: on.containsKey(n), info: _title(f)),
+    ]..sort((a, b) => a.name.compareTo(b.name));
+  }
+
+  static String _title(File f) {
+    try {
+      final m = _Package._json(ZipDecoder().decodeBytes(f.readAsBytesSync()), 'manifest.json')!;
+      return '${m['title'] ?? ''} ${m['version'] ?? ''}'.trim();
+    } catch (_) {
+      return 'not readable';
+    }
+  }
+
+  @override
+  String? turn(String name, bool on) {
+    final f = _files(off: on)[name];
+    if (f == null) {
+      return _files(off: !on).containsKey(name) ? null : 'there is no wapp $name here';
+    }
+    try {
+      f.renameSync(on ? f.path.substring(0, f.path.length - '.off'.length) : '${f.path}.off');
+      return null;
+    } on FileSystemException catch (e) {
+      return e.osError?.message ?? 'the file cannot be renamed';
+    }
+  }
+
+  /// Loads the package in [file]: null when done, else why not.
+  String? add(File file) {
+    if (!file.existsSync()) return 'there is no file ${file.path}';
+    final name = _file.firstMatch(file.uri.pathSegments.last)?[1];
+    if (name == null) return 'a wapp is a file like chat.wapp or chat-0.10.88.wapp';
+    final b = file.readAsBytesSync();
+    try {
+      final zip = ZipDecoder().decodeBytes(b);
+      if (_Package._json(zip, 'manifest.json') == null || _Package._file(zip, 'app.wasm') == null) {
+        return 'this package has no program or no manifest';
+      }
+    } catch (_) {
+      return 'this file is no wapp';
+    }
+    folder!.createSync(recursive: true);
+    for (final old in [_files()[name], _files(off: true)[name]]) {
+      old?.deleteSync();
+    }
+    _put(File('${folder!.path}/$name.wapp'), b);
+    return null;
+  }
+
   List<TextWappOffer> offers(XprsPerson who) {
     final now = <String, (String, Uint8List Function())>{
-      for (final n in embeddedWapps) n: ('built in', () => embeddedWapp(n)!),
+      for (final MapEntry(key: n, value: f) in _files().entries)
+        n: ('${f.path} ${f.statSync().size} ${f.statSync().modified}', f.readAsBytesSync),
     };
-    final d = folder;
-    if (d != null && d.existsSync()) {
-      for (final f in d.listSync().whereType<File>().toList()
-        ..sort((a, b) => a.path.compareTo(b.path))) {
-        final name = _file.firstMatch(f.uri.pathSegments.last)?[1];
-        if (name == null) continue;
-        final st = f.statSync();
-        now[name] = ('${f.path} ${st.size} ${st.modified}', f.readAsBytesSync);
-      }
-    }
     _known.removeWhere((n, k) => now[n]?.$1 != k.stamp);
     _built.removeWhere((n, b) => now[n]?.$1 != b.$1);
     for (final e in now.entries) {
@@ -155,20 +263,12 @@ class ServerWapps {
           for (final c in p.commands)
             if (c.getString('short') case final s?) s: c.name ?? ''
         },
-        global: {
-          for (final c in p.commands)
-            if (c.getBool('anywhere') == true) c.name ?? ''
-        },
         commands: {
           for (final c in p.commands)
             if (c.getBool('words') != true &&
                 c.getBool('room') != true &&
                 c.getBool('folders') != true)
               c.name ?? '': say(c, 'tip')
-        },
-        start: {
-          for (final c in p.commands)
-            if (c.getString('start') != null) c.getString('start_as') ?? c.name ?? '': say(c, 'start')
         });
   }
 
