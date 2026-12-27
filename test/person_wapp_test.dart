@@ -18,6 +18,7 @@ import 'package:xprs_core/src/services/station/station_guest.dart';
 import 'package:xprs_core/src/services/terminal/term_line.dart';
 import 'package:xprs_core/src/services/terminal/term_shell.dart';
 import 'package:xprs_core/src/services/terminal/xprs_home.dart';
+import 'package:xprs_core/src/services/terminal/xprs_users.dart';
 import 'package:xprs_core/src/services/wapps/text/text_wapp.dart';
 import 'package:xprs_core/src/services/terminal/terminal_stats.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
@@ -728,6 +729,36 @@ void main() {
     expect(XprsPacket.parse(aired.last)!['d'], anna.call);
     await settle();
     expect(a.seen, contains('wrote to you'), reason: 'told in Status as well');
+  });
+
+  test('people as folders: at the top and in Mesh, the same ones', () async {
+    void said(Person p, String w) => XprsArchive.instance
+        .admit(xprsSign(XprsPacket.parse(w)!, p.key), bearer: 'internet', tier: Tier.stranger);
+    XprsUsers.debugForget();
+    said(eve, 't:status f:${eve.call} ts:2026-12-20_10:00:00 m:Snow on the hill');
+    await XprsArchive.instance.flushNow();
+    final e = eve.call.toLowerCase();
+    expect(await a.type('ls'), contains('users/'));
+    expect(await a.type('ls users'), allOf(contains('available/'), contains('$e/')));
+    await a.type('cd /mesh');
+    expect(await a.type('ls'), contains('users/'));
+    await a.type('cd /mesh/users/$e');
+    expect(a.home.sh.path, '/mesh/users/$e');
+    expect(await a.type('ls'), contains('1 update'));
+    expect(await a.type('cd status'), contains('Snow on the hill'));
+    final n = aired.length;
+    expect(await a.type('like 2026-12-20 ${RegExp(r'(\d\d:\d\d:\d\d)  ').firstMatch(await a.type('ls'))![1]}'), contains('likes'));
+    expect(aired.skip(n).map((w) => XprsPacket.parse(w)!.type), contains('reaction'));
+    // A command of this folder is none anywhere else, and `message` stays Chat.
+    await a.type('cd /');
+    expect(await a.type('message hello'), contains('/chat'));
+    // Short: straight to a person.
+    expect(await a.type('cd /users/$e/status'), contains('Snow on the hill'));
+    await b.type('cd chat');
+    await a.type('cd /users/${ben.call.toLowerCase()}');
+    expect(await a.type('message good evening'), contains('Sent to ${ben.call}'));
+    await settle();
+    expect(b.seenAll, contains('good evening'));
   });
 
   test('told of a private message with nothing open; the first folder has no '

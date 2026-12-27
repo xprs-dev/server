@@ -274,6 +274,7 @@ class ServerWapps implements TextWappShelf {
             if (c.getBool('words') != true &&
                 c.getBool('room') != true &&
                 c.getBool('folders') != true &&
+                c.getString('link') == null &&
                 c.getBool('hint') != true)
               c.name ?? '': say(c, 'tip')
         });
