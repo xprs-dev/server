@@ -929,6 +929,28 @@ void main() {
     expect(await b.type('ls'), contains('for your eyes'));
   });
 
+  test('a private message with a like on it: Chat opens at the next login, for '
+      'both, and who wrote it sees the like', () async {
+    await a.type('cd chat');
+    await a.type('message ${ben.call} the bread is ready');
+    await settle();
+    await b.type('cd chat/${anna.call}');
+    final at = RegExp(r'\d\d:\d\d:\d\d').firstMatch(await b.type('ls'))![0]!;
+    await b.type('like $at');
+    expect(XprsPacket.parse(aired.last)!.type, 'reaction');
+    await settle();
+    for (final (who, other) in [(anna, ben), (ben, anna)]) {
+      final d = Desk(who, api);
+      addTearDown(d.home.close);
+      expect(await d.type('cd chat'), isNot(contains('error')));
+      expect(d.home.sh.path, '/chat');
+      expect(await d.type('ls'), contains(other.call));
+      await d.type('cd ${other.call}');
+      final l = await d.type('ls');
+      expect(l, contains(who == anna ? 'the bread is ready +1' : 'the bread is ready'));
+    }
+  });
+
   test('in a room a line is said, unless it has the shape of a command',
       () async {
     await a.type('cd chat/global');
