@@ -32,6 +32,7 @@ import 'package:xprs_core/src/services/mqtt/xprs_mqtt_listener_io.dart';
 import 'package:xprs_core/src/services/preferences_service.dart';
 import 'package:xprs_core/src/services/reticulum/hub_redial.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
+import 'package:xprs_core/src/services/reticulum/stun_server_io.dart';
 import 'package:xprs_core/src/services/station/station_host.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
@@ -94,6 +95,7 @@ class Station {
   Station(this.config);
   final StationConfig config;
   Timer? _hubTick;
+  StunServer? _stun;
   Timer? _shareTick;
   FileKeyValueStore? _store;
   WebChatApi? _api;
@@ -304,6 +306,9 @@ class Station {
           ? 'server: Reticulum transport on tcp :${config.rnsPort}'
           : 'server: Reticulum did not start',
     );
+    // Two clients of this hub that share a file ask it how the other can
+    // reach them, and then need it no more (stun_server_io.dart).
+    if (ok && config.lan) _stun = await StunServer.start(RnsService.stunPort);
     await _topUpHubs();
     // On Meshtastic's broker both ways (app docs/plan-mqtt.md): what it takes
     // enters through the receive door like a wire off Reticulum, and what the
@@ -394,6 +399,8 @@ class Station {
       a.rawAddress.sublist(0, 8).join('.');
 
   Future<void> stop() async {
+    _stun?.close();
+    _stun = null;
     _hubTick?.cancel();
     _shareTick?.cancel();
     for (final c in _collections) {
