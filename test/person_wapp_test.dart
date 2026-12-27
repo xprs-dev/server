@@ -107,6 +107,7 @@ Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
 
 void main() {
   setUpAll(useModuleHost);
+  const this_ = 'a wapp';
   late Person anna, ben, eve;
   late WebChatApi api;
   late List<String> aired;
@@ -1102,6 +1103,20 @@ void main() {
       final (_, s) = await login(ben);
       expect(s, contains('Nothing new'));
     });
+  });
+
+  test('a visitor whose key is on their own device: what is sealed for them stays '
+      'closed, and whoever waits for their mail is answered', () async {
+    await a.type('cd chat');
+    await a.type('message ${ben.call} the bread is ready');
+    await settle();
+    final v = XprsPerson.visitor(ben.call, HEX.encode(ben.pub), api: api);
+    final told = <String>[], said = <Map<String, dynamic>>[];
+    v.onNotice = told.add;
+    v.listen(this_, {'xprs.message'}, (_, r) => said.add(r));
+    await v.readMail(who: this_).timeout(const Duration(seconds: 5));
+    expect(said, isEmpty);
+    expect(told.single, contains('Your own device opens them'));
   });
 
   test('in a room a line is said, unless it has the shape of a command',
