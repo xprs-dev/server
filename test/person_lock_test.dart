@@ -21,6 +21,20 @@ void main() {
     expect(kv.load('X1ANNA', 'emails', lock: anna), marks);
     expect(kv.load('X1ANNA', 'emails', lock: ben), isEmpty);
     expect(kv.load('X1ANNA', 'emails'), isEmpty);
+    // A wrong lock reads as nothing kept, and must not write over the real
+    // save: not with a new value, not with none, not by deleting.
+    final empty = {'marks': Uint8List.fromList('new\n'.codeUnits)};
+    kv.keep('X1ANNA', 'emails', empty, lock: ben);
+    kv.keep('X1ANNA', 'emails', empty);
+    kv.keep('X1ANNA', 'emails', const {}, lock: ben);
+    expect(kv.load('X1ANNA', 'emails', lock: anna), marks);
+    // The right lock still changes it, and removes it.
+    kv.keep('X1ANNA', 'emails', empty, lock: anna);
+    expect(kv.load('X1ANNA', 'emails', lock: anna), empty);
+    kv.keep('X1ANNA', 'emails', const {}, lock: anna);
+    expect(kv.load('X1ANNA', 'emails', lock: anna), isEmpty);
+    kv.keep('X1ANNA', 'emails', marks, lock: ben);
+    expect(kv.load('X1ANNA', 'emails', lock: ben), marks);
     // What was kept before it was locked is still read.
     kv.keep('X1BENN', 'games', marks);
     expect(kv.load('X1BENN', 'games', lock: ben), marks);

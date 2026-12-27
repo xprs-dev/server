@@ -78,8 +78,19 @@ class PersonKv {
     final store = _open();
     if (store == null) return;
     final k = _key(call, wapp);
+    // What is there and does not open with this lock is somebody's real
+    // save: a wrong lock (a mistake of a client) reads as nothing kept, and
+    // writing then would put an empty character over the real one.
+    final had = store.getString(k);
+    if (had != null && had.startsWith(_locked) && !_opens(k, had, lock)) {
+      if (_told.add('$k closed')) {
+        LogService.instance.add('terminal: what $wapp keeps for $call did not open with the lock given; left as it is');
+      }
+      return;
+    }
     if (kv.isEmpty) {
-      if (store.getString(k) != null) store.deleteString(k);
+      if (had != null) store.deleteString(k);
+      _fits.remove(k);
       return;
     }
     final s = jsonEncode({for (final e in kv.entries) e.key: base64Encode(e.value)});
@@ -102,6 +113,25 @@ class PersonKv {
   }
 
   static const String _locked = 'g1:';
+
+  /// Keys whose stored value this lock opened (the proof costs a decryption).
+  final Map<String, String> _fits = {};
+
+  bool _opens(String k, String stored, Uint8List? lock) {
+    if (lock == null) return false;
+    final mark = base64Encode(lock);
+    if (_fits[k] == mark) return true;
+    try {
+      final b = GcmBox.fromJson(
+          (jsonDecode(stored.substring(_locked.length)) as Map).cast<String, dynamic>());
+      KeyDerivation.decryptSync(b.ct, b.mac, lock, b.iv);
+    } catch (_) {
+      return false;
+    }
+    if (_fits.length > 200) _fits.remove(_fits.keys.first);
+    _fits[k] = mark;
+    return true;
+  }
   final Map<String, String> _last = {};
 
   /// The lock of the person whose private key is [key].
