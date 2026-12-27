@@ -11,6 +11,7 @@ import 'package:archive/archive.dart';
 import 'package:hex/hex.dart';
 import 'package:reticulum/reticulum.dart';
 import 'package:test/test.dart';
+import 'package:xprs_core/src/services/people/xprs_notices.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
 import 'package:xprs_core/src/services/station/station_browse.dart';
@@ -29,6 +30,7 @@ import 'package:xprs_core/src/services/xprs/xprs_monitor.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_presence.dart';
 import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
+import 'package:xprs_core/src/services/xprs/xprs_vocab.dart' show xprsNowTs;
 import 'package:xprs_server/wapps/embedded_wapps.dart';
 import 'package:xprs_server/wapps/module_process.dart';
 import 'package:xprs_server/wapps/person_kv.dart';
@@ -930,13 +932,13 @@ void main() {
   });
 
   test('a private message with a like on it: Chat opens at the next login, for '
-      'both, and who wrote it sees the like', () async {
+      'both, and both see the like', () async {
     await a.type('cd chat');
     await a.type('message ${ben.call} the bread is ready');
     await settle();
     await b.type('cd chat/${anna.call}');
     final at = RegExp(r'\d\d:\d\d:\d\d').firstMatch(await b.type('ls'))![0]!;
-    await b.type('like $at');
+    expect('likes'.allMatches(await b.type('like $at')), hasLength(1), reason: 'said once');
     expect(XprsPacket.parse(aired.last)!.type, 'reaction');
     await settle();
     for (final (who, other) in [(anna, ben), (ben, anna)]) {
@@ -947,8 +949,159 @@ void main() {
       expect(await d.type('ls'), contains(other.call));
       await d.type('cd ${other.call}');
       final l = await d.type('ls');
-      expect(l, contains(who == anna ? 'the bread is ready +1' : 'the bread is ready'));
+      expect(l, contains('the bread is ready +1'));
     }
+  });
+
+  group('what happened while they were away', () {
+    setUp(() => XprsNotices.instance
+      ..wanted = ((c) => true)
+      ..nowMs = (() => clock)
+      ..init('${dir.path}/notices.zx'));
+    tearDown(() {
+      XprsNotices.instance
+        ..close()
+        ..wanted = ((_) => false)
+        ..nowMs = (() => DateTime.now().millisecondsSinceEpoch);
+      TerminalStats.instance.boards = () => const [];
+    });
+    XprsPacket sign(String w, Person by) => xprsSign(XprsPacket.parse(w)!, by.key);
+    String ts() => xprsNowTs(clock);
+    void heard(XprsPacket p) {
+      XprsArchive.instance.admit(p, bearer: 'internet', tier: Tier.stranger);
+      XprsPersons.instance.offer(p, bearer: 'internet');
+    }
+
+    /// Logs in: the desk and what stands at the end of the login.
+    Future<(Desk, String)> login(Person who) async {
+      final d = Desk(who, api, nowMs: () => clock);
+      addTearDown(d.home.close);
+      await d.home.notices.ready();
+      final s = d.home.notices.summary(d.home.sh).replaceAll(RegExp(r'\x1b\[[0-9;]*[A-Za-z]'), '');
+      if (Platform.environment['SHOW'] != null) print(s);
+      return (d, s);
+    }
+
+    test('messages, likes, answers, mentions and the games: at the login once, '
+        'and in the folder', () async {
+      var (d, s) = await login(ben);
+      expect(s, isEmpty, reason: 'nothing ever happened to them');
+      final post = sign('t:status f:${ben.call} ts:${ts()} m:New antenna on the roof', ben);
+      heard(post);
+      final said = sign('t:message f:${ben.call} ts:${ts()} m:Good morning', ben);
+      heard(said);
+      TerminalStats.instance.boards = () => [
+            (title: 'Dragon', rows: [
+              (call: ben.call, points: 50, today: 0, day: 0),
+              (call: anna.call, points: 10, today: 0, day: 0),
+            ])
+          ];
+      d.home.close();
+      (d, s) = await login(ben); // their place is known now
+      expect(s, isEmpty);
+      d.home.close();
+      b.home.close();
+
+      clock += 3600000;
+      TerminalStats.instance.boards = () => [
+            (title: 'Dragon', rows: [
+              (call: ben.call, points: 50, today: 0, day: 0),
+              (call: anna.call, points: 70, today: 0, day: 0),
+            ])
+          ];
+      final id = xprsIdentifier(post);
+      heard(sign('t:reaction f:${anna.call} ts:${ts()} r:$id add:like', anna));
+      heard(sign('t:reaction f:${eve.call} ts:${ts()} r:$id add:like', eve));
+      heard(sign('t:message f:${anna.call} ts:${ts()} r:${xprsIdentifier(said)} m:Good morning to you', anna));
+      heard(sign('t:message f:${eve.call} ts:${ts()} m:Ask @${ben.call} about antennas', eve));
+      // Said to be anna, signed by eve; and one that names somebody else.
+      heard(sign('t:message f:${anna.call} ts:${ts()} m:Shame on @${ben.call}', eve));
+      heard(sign('t:message f:${eve.call} ts:${ts()} m:Ask @${ben.call}X about it', eve));
+      await a.type('cd chat');
+      await a.type('message ${ben.call} the bread is ready');
+      clock += 61000;
+      await Future<void>.delayed(const Duration(milliseconds: 1100)); // a packet says the second
+      await a.type('message ${ben.call} come and eat');
+      await settle();
+
+      clock += 7200000;
+      (d, s) = await login(ben);
+      expect(s, contains('New since your last visit'));
+      expect(s, contains('${anna.call} wrote 2 messages to you: come and eat'));
+      expect(s, contains('like your post: New'));
+      expect(s, contains(anna.call));
+      expect(s, contains('${anna.call} answered your message in global: Goo'));
+      expect(s, contains('${eve.call} named you in global: Ask'));
+      expect(s, contains('${anna.call} passed you in Dragon.'));
+      expect(s, isNot(contains('Shame')));
+      expect('named you'.allMatches(s), hasLength(1));
+      expect(s.trim().split('\n').length, 6);
+      for (final l in s.split('\n')) {
+        expect(l.length, lessThanOrEqualTo(d.home.sh.width));
+      }
+
+      // The folder: numbers, new ones marked; the whole of one, and the way there.
+      expect(await d.type('ls'), contains('notifications'));
+      final all = await d.type('cd notifications');
+      if (Platform.environment['SHOW'] != null) print(all);
+      expect(all, allOf(contains('* '), contains('come and eat'), contains('is new')));
+      expect(await d.type('ls *antenna*'), allOf(contains('New antenna'), isNot(contains('come and eat'))));
+      final n = RegExp(r'(\d+)\s.*wrote 2').firstMatch(all)![1];
+      final whole = await d.type('cat $n');
+      if (Platform.environment['SHOW'] != null) print(whole);
+      expect(whole, allOf(contains('the bread is ready'), contains('come and eat'), contains('cd /chat/${anna.call}')));
+      expect((await d.tab('cat 1')).options, isNotEmpty);
+
+      // Chat marks who wrote until the conversation is opened.
+      await d.type('cd /chat');
+      expect(await d.type('ls'), contains('2 new'));
+      await d.type('cd ${anna.call}');
+      await d.type('cd ..');
+      expect(await d.type('ls'), isNot(contains('new')));
+
+      // Seen now, at the next login too; what is new alone is told.
+      d.home.close();
+      heard(sign('t:reaction f:${eve.call} ts:${ts()} r:$id remove:like', eve));
+      await settle();
+      (d, s) = await login(ben);
+      expect(s, allOf(contains('Nothing new since your last visit'), isNot(contains('New since'))));
+      expect(await d.type('cd notifications'), contains('${anna.call} likes your post'));
+    });
+
+    test('twelve things: ten at the login, all of them in the folder; the store '
+        'does not say what was seen', () async {
+      var (d, _) = await login(ben);
+      final own = [
+        for (var i = 0; i < 12; i++) sign('t:status f:${ben.call} ts:${ts()} m:Post number $i', ben)
+      ];
+      d.home.close();
+      b.home.close();
+      clock += 60000;
+      for (final p in own) {
+        heard(p);
+        heard(sign('t:reaction f:${anna.call} ts:${ts()} r:${xprsIdentifier(p)} add:like', anna));
+      }
+      await settle();
+      final String s;
+      (d, s) = await login(ben);
+      expect('likes your post'.allMatches(s), hasLength(10));
+      expect(s, contains('And 2 more. Type cd notifications to see all.'));
+      final all = await d.type('cd notifications');
+      expect('likes your post'.allMatches(all), hasLength(12));
+      expect(XprsNotices.instance.seen(ben.call, ben.key), hasLength(12));
+      expect(XprsNotices.instance.seen(ben.call, eve.key), isNull);
+    });
+
+    test('a message read as it came is not news at the next login', () async {
+      final (d, _) = await login(ben);
+      await a.type('cd chat');
+      await a.type('message ${ben.call} are you there');
+      await settle();
+      d.home.notices.touched();
+      d.home.close();
+      final (_, s) = await login(ben);
+      expect(s, contains('Nothing new'));
+    });
   });
 
   test('in a room a line is said, unless it has the shape of a command',
