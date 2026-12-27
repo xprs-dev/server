@@ -400,7 +400,8 @@ class PersonWapp implements TextWapp {
 
   /// What locks what this person's wapps keep here: made from their key, so
   /// nobody reads it while they are away.
-  late final Uint8List _lock = PersonKv.lockOf(who.key);
+  /// A visitor playing from their own device sends the lock, never the key.
+  late final Uint8List _lock = who.kvLock ?? PersonKv.lockOf(who.key);
 
   void _lost(String why) {
     if (_closed) return;

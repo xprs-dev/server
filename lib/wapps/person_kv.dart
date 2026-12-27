@@ -14,10 +14,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as crypto;
 import 'package:xprs_core/src/profile/key_derivation.dart';
 import 'package:xprs_core/src/profile/profile_crypto.dart';
 import 'package:xprs_core/src/services/log_service.dart';
+import 'package:xprs_core/src/services/people/person_kv_lock.dart';
 // The synchronous database API; zx.dart exports only the isolate-backed one.
 // ignore: implementation_imports
 import 'package:zx/src/db/zxdb.dart';
@@ -105,10 +105,9 @@ class PersonKv {
   final Map<String, String> _last = {};
 
   /// The lock of the person whose private key is [key].
-  static Uint8List lockOf(BigInt key) => Uint8List.fromList(crypto.Hmac(
-          crypto.sha256, utf8.encode('xprs-person-kv-v1'))
-      .convert(utf8.encode(key.toRadixString(16).padLeft(64, '0')))
-      .bytes);
+  /// (The core's personKvLock: the device of the person makes the same one
+  /// and sends it in place of the key, station_text.dart.)
+  static Uint8List lockOf(BigInt key) => personKvLock(key.toRadixString(16));
 
   // ---- what every visitor of a wapp shares (keys that begin with `all/`) ----
 
