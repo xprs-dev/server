@@ -441,9 +441,9 @@ void main() {
     await until(a, 'Your choice: ');
     expect(a.seenAll, isNot(contains('stats,')), reason: 'what a key does stands in the menu');
     a.forget();
-    await keys(a, 's');
+    await keys(a, 'x');
     await until(a, 'Level: ');
-    await until(a, 's. Look at your character');
+    await until(a, 'x. Look at your character');
     a.forget();
     await keys(a, '0');
     await until(a, 'You are in the town');
