@@ -410,12 +410,19 @@ void main() {
     a.forget();
     await keys(a, 'l');
     await until(a, 'Answer the letter from ${ben.call}');
+    // Something said in Chat, not in the game.
+    clock += 61000; // one message per minute
+    expect(b.me.post({'to': anna.call, 'want': 3, 'text': 'Lunch on Friday?'}).ok, isTrue);
+    clock += 61000;
+    await until(a, 'wrote to you');
     final n = aired.length;
     await pick(a, 'The post office');
-    await until(a, RegExp(r'\d\d:\d\d  ' + ben.call + ': Dragon: I am in Greenhill now'));
+    // One line for each player, and nothing of the rest of the mail.
+    await until(a, RegExp(r'1\. ' + ben.call + ': I am in Greenhill now'));
+    expect(a.seenAll, isNot(contains('Lunch on Friday')), reason: 'mail that is not of the game');
     a.forget();
-    await keys(a, 'l');
-    await pick(a, 'Write to ${ben.call}');
+    await keys(a, '1');
+    await until(a, RegExp(r'\d\d:\d\d ' + ben.call + ': I am in Greenhill now'));
     await until(a, 'Your private letter to ${ben.call}');
     await keys(a, 'Shall we rob the camp tonight?\r');
     await until(a, 'Your letter is on its way to ${ben.call}');
@@ -427,11 +434,10 @@ void main() {
     b.forget();
     await keys(b, 'l');
     await pick(b, 'The post office');
-    await until(b, RegExp(r'\d\d:\d\d  ' + anna.call + ': Shall we rob the camp tonight'));
+    await until(b, RegExp(r'1\. ' + anna.call + ': Shall we rob the camp tonight'));
     a.forget();
     await keys(a, 'l');
-    await pick(a, 'Go to the post office');
-    await until(a, 'You to ${ben.call}: Shall we rob the camp');
+    await until(a, '1. ${ben.call}: You: Shall we rob the camp');
     // 0 goes back one step at a time; only from the town it leaves the game.
     a.forget();
     await keys(a, '0');
@@ -450,6 +456,43 @@ void main() {
     a.forget();
     await keys(a, '0');
     await until(a, 'Your game is saved');
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('e-mail: the inbox is the folder, a message is gone into by its number, '
+      'and the prompt says its title', () async {
+    PersonKv.instance.path = '${dir.path}/kv.zx';
+    addTearDown(() => PersonKv.instance
+      ..close()
+      ..path = null);
+    Future<void> keys(String k) async {
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      a.home.sh.line.feed(Uint8List.fromList(utf8.encode(k)));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+
+    var s = await a.type('cd emails');
+    expect(s, allOf(contains('drafts/'), contains('There are no messages here.'), isNot(contains('inbox/'))));
+    for (final t in ['First title', 'Second title']) {
+      unawaited(a.home.sh.run('write bob@example.org'));
+      await keys('$t\r');
+      await keys('Some words\r');
+      await keys('.\r');
+      await keys('n');
+    }
+    s = await a.type('cd drafts');
+    expect(s.indexOf('Second title'), greaterThan(s.indexOf('First title')));
+    expect(await a.type('cd 2'), allOf(contains('First title'), contains('Some words')));
+    expect(a.home.sh.prompt(), contains('/emails/drafts/First title'));
+    expect(await a.type('previous'), contains('Second title'));
+    expect(a.home.sh.cwd, ['emails', 'drafts', '1']);
+    expect(await a.type('delete'), allOf(contains('Moved to Trash'), contains('First title')));
+    expect(a.home.sh.cwd, ['emails', 'drafts']);
+    expect(await a.type('cd first'), contains('Some words'));
+    expect(await a.type('cd ..'), contains('First title'));
+    expect(await a.type('1'), contains('Some words'));
+    expect(await a.type('cd /emails/7'), contains('No such folder'));
+    await a.type('cd /');
+    expect(a.home.sh.prompt(), contains(':/'));
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('a player is named with the nickname of their profile', () async {
@@ -1048,6 +1091,9 @@ void main() {
       expect(all, allOf(contains('* '), contains('come and eat'), contains('is new')));
       expect(await d.type('ls *antenna*'), allOf(contains('New antenna'), isNot(contains('come and eat'))));
       final n = RegExp(r'(\d+)\s.*wrote 2').firstMatch(all)![1];
+      // The newest stands last, where the eye is.
+      final order = [for (final m in RegExp(r'^[* ]\s*(\d+)  ', multiLine: true).allMatches(all)) int.parse(m[1]!)];
+      expect(order, [for (var i = order.length; i > 0; i--) i]);
       final whole = await d.type('cat $n');
       if (Platform.environment['SHOW'] != null) print(whole);
       expect(whole, allOf(contains('the bread is ready'), contains('come and eat'), contains('cd /chat/${anna.call}')));
