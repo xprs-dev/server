@@ -412,7 +412,7 @@ void main() {
     await until(a, 'Answer the letter from ${ben.call}');
     // Something said in Chat, not in the game.
     clock += 61000; // one message per minute
-    expect(b.me.post({'to': anna.call, 'want': 3, 'text': 'Lunch on Friday?'}).ok, isTrue);
+    expect(b.me.post({'to': anna.call, 'want': 3, 'text': 'Dragon: Lunch on Friday?'}).ok, isTrue);
     clock += 61000;
     await until(a, 'wrote to you');
     final n = aired.length;
@@ -430,6 +430,7 @@ void main() {
     expect(p['d'], ben.call);
     expect(p.has('x'), isTrue, reason: 'sealed');
     expect(aired.last, isNot(contains('rob the camp')));
+    expect(p['tag'], 'game,dragon', reason: 'known by its label, not by its words');
     await until(b, 'wrote to you');
     b.forget();
     await keys(b, 'l');
