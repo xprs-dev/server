@@ -355,6 +355,7 @@ Future<void> _run(
   if (const bool.fromEnvironment('XPRS_BENCH_FAST')) {
     XprsCanonical.stale = const Duration(minutes: 3);
     XprsCanonical.askEvery = const Duration(seconds: 50);
+    XprsCanonical.learnEvery = const Duration(minutes: 1);
     XprsDirectoryAnnouncer.every = const Duration(seconds: 30);
     XprsDirectoryAnnouncer.heartbeat = const Duration(minutes: 1);
     XprsTriplicate.compareEvery = const Duration(minutes: 2);
