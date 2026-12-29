@@ -45,6 +45,7 @@ class ServerConfig {
     this.keepCollections = const [],
     this.meshtasticMqtt = const [],
     this.alsoNames = const [],
+    this.index,
     this.portalHost,
     this.emailDomains = const [],
     this.emailPort = 25,
@@ -190,6 +191,10 @@ class ServerConfig {
   /// after the station's own name, which stays its published address.
   final List<String> alsoNames;
 
+  /// The key (npub) of the canonical index of callsigns this station goes by
+  /// (XPRS.md 6.4.2), for a network of its own; null: hub1, everybody's.
+  final String? index;
+
   /// key -> 'default' | the config file's path | 'command line'.
   final Map<String, String> sources;
 
@@ -219,6 +224,7 @@ class ServerConfig {
     'keep_collections',
     'meshtastic_mqtt',
     'also_names',
+    'index',
     'portal_host',
     'email_domains',
     'email_port',
@@ -268,6 +274,7 @@ class ServerConfig {
     'keep_collections': <({String id, String holder, String path})>[],
     'meshtastic_mqtt': <String>[],
     'also_names': <String>[],
+    'index': null,
     'portal_host': null,
     'email_domains': <String>[],
     'email_port': 25,
@@ -334,6 +341,7 @@ class ServerConfig {
         values['meshtastic_mqtt'] as List<String>,
       ),
       alsoNames: List<String>.unmodifiable(values['also_names'] as List<String>),
+      index: values['index'] as String?,
       portalHost: values['portal_host'] as String?,
       emailDomains:
           List<String>.unmodifiable(values['email_domains'] as List<String>),
@@ -380,6 +388,7 @@ class ServerConfig {
           : [for (final k in keepCollections) '${k.id} ${k.holder} ${k.path}'],
       'meshtastic_mqtt': meshtasticMqtt.isEmpty ? '(off)' : meshtasticMqtt,
       'also_names': alsoNames.isEmpty ? '(none)' : alsoNames,
+      'index': index ?? '(hub1)',
       'portal_host': portalHost ?? '(none)',
       'email_domains': emailDomains.isEmpty ? '(off)' : emailDomains,
       'email_port': emailPort,
@@ -524,6 +533,12 @@ Map<String, Object?> _validate(Map<String, Object?> m, String from) {
           if (!names.contains(l)) names.add(l);
         }
         out[k] = names;
+      case 'index':
+        final n = '$v'.trim();
+        if (!RegExp(r'^npub1[a-z0-9]{58}$').hasMatch(n)) {
+          throw bad('the npub of the station whose word counts on callsigns');
+        }
+        out[k] = n;
       case 'portal_host':
         final l = v is String ? v.trim().toLowerCase() : '';
         if (!RegExp(r'^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+'
@@ -849,6 +864,13 @@ ${shareDirs.isEmpty ? '# share_dirs:\n#   - /srv/maps' : 'share_dirs:\n${shareDi
 # EU_868) and publishes nothing. Off by default: a few servers are enough.
 # meshtastic_mqtt:
 #   - EU_868
+
+# A network of its own, with no way to the others, has a canonical index of its
+# own: the station (its npub) whose word counts on who holds a callsign. The
+# three archives that station leans on stand in for it when it is gone. Leave it
+# out on the network everybody shares, where it is hub1.
+#
+# index: npub1...
 
 # More names that point at this server, such as a hub's own name. Each is
 # tested from outside and added to the HTTPS certificate after the station's

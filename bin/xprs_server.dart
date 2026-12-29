@@ -20,6 +20,10 @@ import 'dart:typed_data';
 
 import 'package:reticulum/reticulum.dart' show NostrCrypto;
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
+import 'package:xprs_core/src/services/xprs/xprs_canonical.dart';
+import 'package:xprs_core/src/services/xprs/xprs_directory.dart';
+import 'package:xprs_core/src/services/xprs/xprs_primary.dart';
+import 'package:xprs_core/src/services/xprs/xprs_triplicate.dart';
 import 'package:xprs_core/src/services/bridges/terminal/xprs_terminal.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/names/desec_dns_io.dart';
@@ -343,6 +347,19 @@ Future<void> _run(
   // station serves the same page (test/web_page_test.dart).
   final Uint8List pageBytes = embeddedPage();
   final libs = embeddedLibs();
+
+  if (config.index != null) xprsSetPrimary(config.index!);
+  // Built with -DXPRS_BENCH_FAST=true, a test on one machine sees in minutes
+  // what takes a network hours: an announcement is stale, two archives compare.
+  if (const bool.fromEnvironment('XPRS_BENCH_FAST')) {
+    XprsCanonical.stale = const Duration(minutes: 3);
+    XprsCanonical.askEvery = const Duration(seconds: 50);
+    XprsDirectoryAnnouncer.every = const Duration(seconds: 30);
+    XprsDirectoryAnnouncer.heartbeat = const Duration(minutes: 1);
+    XprsTriplicate.compareEvery = const Duration(minutes: 2);
+    XprsTriplicate.tryAgain = const Duration(minutes: 1);
+    XprsTriplicate.handAfter = const Duration(seconds: 3);
+  }
 
   final station = Station(
     StationConfig(
