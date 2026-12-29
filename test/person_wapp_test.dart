@@ -11,6 +11,7 @@ import 'package:archive/archive.dart';
 import 'package:hex/hex.dart';
 import 'package:reticulum/reticulum.dart';
 import 'package:test/test.dart';
+import 'package:xprs_core/src/services/collections/collection_ref.dart';
 import 'package:xprs_core/src/services/people/xprs_notices.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
 import 'package:xprs_core/src/services/reticulum/rns_service.dart';
@@ -25,6 +26,7 @@ import 'package:xprs_core/src/services/terminal/terminal_stats.dart';
 import 'package:xprs_core/src/services/web_chat_api.dart';
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_group_index.dart';
+import 'package:xprs_core/src/services/xprs/xprs_history_server.dart';
 import 'package:xprs_core/src/services/xprs/xprs_id.dart';
 import 'package:xprs_core/src/services/xprs/xprs_monitor.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
@@ -104,6 +106,13 @@ class Desk {
 }
 
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 60));
+
+Future<void> soon(bool Function() ok, String what) async {
+  for (var i = 0; i < 200 && !ok(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+  expect(ok(), isTrue, reason: what);
+}
 
 void main() {
   setUpAll(useModuleHost);
@@ -895,7 +904,7 @@ void main() {
     expect(ServerWapps.instance.add(f('supplied.json')), contains('a wapp is a file like'));
     final mine = File('${dir.path}/games-9.0.0.wapp')..writeAsBytesSync(embeddedWapp('games')!);
     expect(ServerWapps.instance.add(mine), isNull);
-    expect([for (final w in ServerWapps.instance.all) if (w.on) w.name], ['chat', 'emails', 'games', 'social']);
+    expect([for (final w in ServerWapps.instance.all) if (w.on) w.name], ['chat', 'collections', 'emails', 'games', 'social']);
   });
 
   test('inside a room msg is never said to everybody', () async {
@@ -1526,12 +1535,51 @@ void main() {
     expect(stationReadGuest({'get': 'host'})!.keys, ['call', 'station']);
   });
 
+  test('torrents at a station: looked into, never downloaded', () async {
+    final key = NostrCrypto.derivePublicKey('31' * 32), x6 = torrentX6Of(key), address = torrentAddressOf(key);
+    final was = XprsArchive.instance.keyResolver!;
+    XprsArchive.instance.keyResolver =
+        (c) => c == x6 ? Uint8List.fromList(HEX.decode(key)) : was(c);
+    final h = XprsHistoryServer.instance;
+    addTearDown(() => h.keptCollection = null);
+    h.keptCollection = (id) async => id != x6
+        ? null
+        : (
+            lines: [
+              for (final l in [
+                't:identity f:$x6 nick:Harbour_tour',
+                't:file size:140000000 file:AbD.mp4 m:Boats/Ferry.mp4',
+                't:file size:41 file:AbF.txt m:Route.txt',
+              ])
+                XprsPacket.parse(l)!,
+            ],
+            about: const <String, XprsPacket>{},
+          );
+    expect(await a.type('ls'), contains('torrents'));
+    var s = await a.type('cd torrents');
+    expect(s, contains('xprs torrents'));
+    s = await a.type('cd $address');
+    await soon(() => a.seenAll.contains('Route.txt'), 'the list');
+    expect(a.seenAll, contains('Boats/'));
+    a.forget();
+    await a.type('get Boats');
+    await soon(() => a.seenAll.contains('BOATS'), 'what to type at home');
+    // Whole, however wide the terminal is.
+    expect(a.seenAll.replaceAll(RegExp(r'\s'), ''), contains('xprsget$address/BOATS'));
+    a.forget();
+    await a.type('share /etc');
+    await soon(() => a.seenAll.contains('your own computer'), 'no');
+    // Another visitor is somewhere else, and hears nothing of it.
+    expect(b.seenAll, isNot(contains('Ferry')));
+    expect(b.seenAll, isNot(contains(address)));
+  });
+
   test('a package put in the folder is a wapp more; taken away, one less', () async {
     final d = ServerWapps.instance.folder!;
     final f = File('${d.path}/second-1.0.0.wapp')..writeAsBytesSync(embeddedWapp('chat')!);
     File('${d.path}/broken.wapp').writeAsStringSync('nothing');
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'emails', 'games', 'mesh', 'second', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'torrents', 'emails', 'games', 'mesh', 'second', 'status']);
     f.deleteSync();
-    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'emails', 'games', 'mesh', 'status']);
+    expect([for (final o in ServerWapps.instance.offers(a.me)) o.name], ['chat', 'torrents', 'emails', 'games', 'mesh', 'status']);
   });
 }

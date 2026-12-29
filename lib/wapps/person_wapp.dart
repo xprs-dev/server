@@ -19,6 +19,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:wapp_host/wapp_host.dart';
+import 'package:xprs_core/src/services/collections/torrent_window_io.dart';
 import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
@@ -189,7 +190,7 @@ class ServerWapps implements TextWappShelf {
     if (!taken.add(name)) taken.add(name = file); // two of one name
     final enter = p.words.resolve('@cli.enter');
     return TextWappOffer(name, _known[file]!.info, () => PersonWapp.open(file, who, as: name),
-        enter: enter == '@cli.enter' ? '' : enter,
+        enter: enter.endsWith('cli.enter') ? '' : enter, // it has no such words
         email: p.email,
         forms: {
           for (final c in p.commands)
@@ -431,6 +432,10 @@ class PersonWapp implements TextWapp {
     }
   }
 
+  late final TorrentWindow _torrents = TorrentWindow((req) {
+    if (!_closed) _link.event('core.collections', jsonEncode({'ready': req}));
+  });
+
   void _coreNews() {
     while (true) {
       final ev = WappEventBroker.instance.recv(_id);
@@ -455,6 +460,10 @@ class PersonWapp implements TextWapp {
     'xprs_group_role_at': 'ssi>i', 'xprs_group_rank': 'so>i',
     'xprs_names': 'so>i', 'xprs_stations': 'o>i', 'xprs_station': 'so>i',
     'station_read': 'so>i', 'email': 'so>i',
+    // Torrents are searched here and looked into, never downloaded or kept.
+    'collections': 'so>i',
+    // No file of a visitor is here.
+    'media_put_file': 'sz>i', 'media_meta': 'so>i',
     // The picture of the network, its map and this station's own settings: a
     // terminal has no use for the first two, a guest no right to the last.
     'rns_nodes': 'so>i', 'rns_hubs': 'o>i', 'xprs_position': 'o>i',
@@ -477,7 +486,7 @@ class PersonWapp implements TextWapp {
   static final Map<String, int> _fixed = {
     'ui_attached': 2, 'xprs_follow': 0, 'xprs_read': 0, // 2: a terminal
     'rns_nodes': 0, 'rns_hubs': 0, 'xprs_position': 0, 'xprs_archivers': 0,
-    'xprs_set_pref': -1, 'xprs_follow_kind': 0,
+    'xprs_set_pref': -1, 'xprs_follow_kind': 0, 'media_put_file': -1, 'media_meta': -1,
     'xprs_group_moderate': -2,
     for (final n in const [
       'xprs_send', 'xprs_unlock', 'xprs_group_accept', 'xprs_group_appoint',
@@ -532,6 +541,16 @@ class PersonWapp implements TextWapp {
         return r.ok ? Answer.text(r.id, r.code) : Answer(r.code);
       case 'xprs_history':
         return json(who.history('${a[0]}'));
+      case 'collections':
+        final Object? q;
+        try {
+          q = jsonDecode('${a[0]}');
+        } catch (_) {
+          return const Answer(-1);
+        }
+        if (q is! Map<String, dynamic>) return const Answer(-1);
+        final r = _torrents.request(q);
+        return r.value == null ? Answer(r.code) : json(r.value);
       case 'xprs_groups':
         final b = xprsWappFit(who.groups(), a[0] as int);
         return b == null ? const Answer(0) : Answer(null, Uint8List.fromList(b));
