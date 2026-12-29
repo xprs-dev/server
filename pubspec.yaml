@@ -28,6 +28,9 @@ dependencies:
   archive: ^3.6.1
   wasm_run:
     path: ../app/third_party/wasm_run
+  # Runs a module in a process of its own; the xprs command runs wapps with it too.
+  wapp_host:
+    path: ../app/packages/wapp_host
 
 dev_dependencies:
   test: ^1.25.0

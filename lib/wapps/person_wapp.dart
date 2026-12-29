@@ -18,8 +18,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:wapp_host/wapp_host.dart';
 import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
-import 'package:xprs_core/src/services/i18n/i18n_context.dart';
 import 'package:xprs_core/src/services/log_service.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
 import 'package:xprs_core/src/services/station/station_guest.dart';
@@ -33,61 +33,11 @@ import 'package:xprs_core/src/services/xprs/xprs_open_group_mods.dart';
 import 'package:xprs_core/src/services/xprs/xprs_presence.dart' show xprsAddressKind;
 import 'package:xprs_core/src/services/xprs/xprs_wapp_answers.dart';
 import 'package:xprs_core/src/services/wapps/geoui/geoui_ast.dart';
-import 'package:xprs_core/src/services/wapps/geoui/geoui_parser.dart';
 import 'package:xprs_core/src/services/terminal/terminal_stats.dart';
 import 'package:xprs_core/src/services/wapps/text/text_wapp.dart';
 
 import 'embedded_wapps.dart';
-import 'module_process.dart';
-import 'module_wire.dart';
 import 'person_kv.dart';
-
-/// A packaged wapp, unpacked once for everybody who uses it.
-class _Package {
-  _Package(this.wasm, this.screens, this.commands, this.words, this.title, this.email);
-
-  /// It asks for the person's e-mail (`email.read`), and gets it only then.
-  final bool email;
-  final Uint8List wasm;
-  final List<GeoUiBlock> screens, commands;
-  final I18nContext words;
-  final String title;
-
-  static _Package read(Archive zip) {
-    final screens = <GeoUiBlock>[], commands = <GeoUiBlock>[];
-    void collect(GeoUiBlock b) {
-      if (b.keyword == 'screen') screens.add(b);
-      if (b.keyword == 'command') commands.add(b);
-      if (b.keyword == 'app') b.children.forEach(collect);
-    }
-
-    for (final f in zip.files) {
-      if (f.name.startsWith('screens/') && f.name.endsWith('.json')) {
-        GeoUiParser(utf8.decode(_file(zip, f.name)!)).parse().blocks.forEach(collect);
-      }
-    }
-    return _Package(
-        _file(zip, 'app.wasm')!,
-        screens,
-        commands,
-        I18nContext(locale: 'en', primary: const {}, fallback: {
-          for (final e in (_json(zip, 'lang/en.json') ?? const {}).entries)
-            if (e.value is String) e.key: e.value as String
-        }),
-        '${_json(zip, 'manifest.json')?['title'] ?? ''}',
-        (_json(zip, 'manifest.json')?['permissions'] as List? ?? const []).contains('email.read'));
-  }
-
-  static Uint8List? _file(Archive zip, String n) {
-    final f = zip.findFile(n);
-    return f == null ? null : Uint8List.fromList(f.content as List<int>);
-  }
-
-  static Map<String, dynamic>? _json(Archive zip, String n) {
-    final b = _file(zip, n);
-    return b == null ? null : jsonDecode(utf8.decode(b)) as Map<String, dynamic>;
-  }
-}
 
 /// The wapps this server offers in its terminal: the packages in [folder], the
 /// same `.wapp` files the app installs, and no others. A package put there is
@@ -103,7 +53,7 @@ class ServerWapps implements TextWappShelf {
   // name -> what it was read from, its line in `ls`, and the wapp, unpacked
   // the first time somebody goes in.
   final Map<String, ({String stamp, String info, Archive zip})> _known = {};
-  final Map<String, (String, _Package)> _built = {};
+  final Map<String, (String, WappPackage)> _built = {};
 
   /// A wapp is named by its file: `chat.wapp`, `chat-0.10.88.wapp`.
   static final RegExp _file = RegExp(r'^([a-z0-9][a-z0-9_]*)(-[0-9.]+)?\.wapp$');
@@ -136,12 +86,12 @@ class ServerWapps implements TextWappShelf {
       had = jsonDecode(note.readAsStringSync()) as Map<String, dynamic>;
     } catch (_) {}
     final on = _files(), off = _files(off: true);
-    final brings = {for (final n in embeddedWapps) n: _version(embeddedWapp(n)!)};
+    final brings = {for (final n in embeddedWapps) n: WappPackage.versionOf(embeddedWapp(n)!)};
     for (final MapEntry(key: n, value: v) in brings.entries) {
       if (had[n] == v) continue;
       final f = on[n] ?? off[n];
       if (f == null && had.containsKey(n)) continue;
-      if (f != null && !_newer(v, _version(f.readAsBytesSync()))) continue;
+      if (f != null && !WappPackage.newer(v, WappPackage.versionOf(f.readAsBytesSync()))) continue;
       _put(f ?? File('${d.path}/$n.wapp'), embeddedWapp(n)!);
       LogService.instance.add('terminal: wapp $n $v');
     }
@@ -151,24 +101,6 @@ class ServerWapps implements TextWappShelf {
   static void _put(File f, List<int> bytes) {
     final t = File('${f.path}.new')..writeAsBytesSync(bytes, flush: true);
     t.renameSync(f.path);
-  }
-
-  static String _version(List<int> package) {
-    try {
-      return '${_Package._json(ZipDecoder().decodeBytes(package), 'manifest.json')?['version'] ?? ''}';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  static bool _newer(String a, String b) {
-    List<int> n(String s) => [for (final p in s.split('.')) int.tryParse(p) ?? 0];
-    final x = n(a), y = n(b);
-    for (var i = 0; i < x.length || i < y.length; i++) {
-      final p = i < x.length ? x[i] : 0, q = i < y.length ? y[i] : 0;
-      if (p != q) return p > q;
-    }
-    return false;
   }
 
   @override
@@ -182,7 +114,7 @@ class ServerWapps implements TextWappShelf {
 
   static String _title(File f) {
     try {
-      final m = _Package._json(ZipDecoder().decodeBytes(f.readAsBytesSync()), 'manifest.json')!;
+      final m = WappPackage.jsonIn(ZipDecoder().decodeBytes(f.readAsBytesSync()), 'manifest.json')!;
       return '${m['title'] ?? ''} ${m['version'] ?? ''}'.trim();
     } catch (_) {
       return 'not readable';
@@ -211,7 +143,7 @@ class ServerWapps implements TextWappShelf {
     final b = file.readAsBytesSync();
     try {
       final zip = ZipDecoder().decodeBytes(b);
-      if (_Package._json(zip, 'manifest.json') == null || _Package._file(zip, 'app.wasm') == null) {
+      if (WappPackage.jsonIn(zip, 'manifest.json') == null || WappPackage.fileIn(zip, 'app.wasm') == null) {
         return 'this package has no program or no manifest';
       }
     } catch (_) {
@@ -236,8 +168,8 @@ class ServerWapps implements TextWappShelf {
       if (_known.containsKey(e.key)) continue;
       try {
         final zip = ZipDecoder().decodeBytes(e.value.$2());
-        final m = _Package._json(zip, 'manifest.json')!;
-        if (_Package._file(zip, 'app.wasm') == null) continue;
+        final m = WappPackage.jsonIn(zip, 'manifest.json')!;
+        if (WappPackage.fileIn(zip, 'app.wasm') == null) continue;
         _known[e.key] = (stamp: e.value.$1, info: '${m['description'] ?? m['title'] ?? ''}', zip: zip);
       } catch (err) {
         LogService.instance.add('terminal: ${e.key} is no wapp: $err');
@@ -280,10 +212,10 @@ class ServerWapps implements TextWappShelf {
         });
   }
 
-  _Package _package(String name) {
+  WappPackage _package(String name) {
     final k = _known[name];
     if (k == null) throw StateError('$name is not here any more');
-    return (_built[name] ??= (k.stamp, _Package.read(k.zip))).$2;
+    return (_built[name] ??= (k.stamp, WappPackage.read(k.zip))).$2;
   }
 }
 
@@ -342,7 +274,7 @@ class PersonWapp implements TextWapp {
   @override
   final String name;
   final XprsPerson who;
-  final _Package _pkg;
+  final WappPackage _pkg;
   final String _id;
   late final ModuleLink _link;
   bool _closed = false, _started = false;

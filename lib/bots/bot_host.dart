@@ -34,8 +34,7 @@ import 'package:xprs_core/src/services/xprs/xprs_bots.dart';
 import 'package:xprs_core/src/services/xprs/xprs_packet.dart';
 import 'package:xprs_core/src/services/xprs/xprs_presence.dart' show xprsNetworkOf;
 
-import '../wapps/module_process.dart';
-import '../wapps/module_wire.dart';
+import 'package:wapp_host/wapp_host.dart';
 
 /// The runner word the server writes on the bots it runs.
 const String kServerRunner = 'server';

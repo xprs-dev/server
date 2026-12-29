@@ -62,7 +62,9 @@ jobs:
         with:
           repository: xprs-dev/app
           path: src/xprs/app
-          sparse-checkout: third_party/wasm_run
+          sparse-checkout: |
+            third_party/wasm_run
+            packages/wapp_host
       - name: Check out zx
         uses: actions/checkout@v4
         with:

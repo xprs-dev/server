@@ -21,7 +21,7 @@ import 'package:xprs_core/src/services/xprs/xprs_sig.dart';
 import 'package:xprs_core/src/services/xprs/xprs_vocab.dart';
 import 'package:reticulum/src/util/nostr_crypto.dart';
 import 'package:xprs_server/bots/bot_host.dart';
-import 'package:xprs_server/wapps/module_process.dart';
+import 'package:wapp_host/wapp_host.dart';
 import 'package:xprs_server/watch/incidents.dart';
 
 import 'support/module_host.dart';

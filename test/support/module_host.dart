@@ -4,12 +4,13 @@ library;
 
 import 'dart:io';
 
-import 'package:xprs_server/wapps/module_process.dart';
+import 'package:wapp_host/wapp_host.dart';
+import 'package:xprs_server/watch/incidents.dart';
 
 Future<void> useModuleHost() async {
   final exe = File('.dart_tool/module_host').absolute;
   final newest = [
-    for (final d in ['lib/wapps', 'bin', '../core/lib/src/storage'])
+    for (final d in ['../app/packages/wapp_host/lib/src', 'bin', '../core/lib/src/storage'])
       ...Directory(d).listSync().whereType<File>().map((f) => f.lastModifiedSync())
   ].reduce((a, b) => a.isAfter(b) ? a : b);
   if (!exe.existsSync() || exe.lastModifiedSync().isBefore(newest)) {
@@ -18,4 +19,5 @@ Future<void> useModuleHost() async {
     if (r.exitCode != 0) throw StateError('${r.stdout}${r.stderr}');
   }
   ModuleProcess.command = [exe.path];
+  ModuleProcess.onIncident = Incidents.note;
 }

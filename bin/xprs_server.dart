@@ -48,7 +48,7 @@ import 'package:xprs_core/src/services/station/email/email_outbound_io.dart'
     show EmailRelay;
 import 'package:xprs_core/src/services/station/station_reach_io.dart';
 import 'package:xprs_core/src/services/terminal/terminal_stats.dart';
-import 'package:xprs_server/wapps/module_child.dart';
+import 'package:wapp_host/wapp_host.dart';
 import 'package:xprs_server/watch/incidents.dart';
 import 'package:xprs_server/watch/standstill.dart';
 import 'package:xprs_server/wapps/person_kv.dart';
@@ -85,7 +85,7 @@ bool _up = false;
 const _childMark = 'XPRS_SERVER_CHILD';
 
 Future<void> main(List<String> argv) async {
-  // One of the processes its modules run in (lib/wapps/module_child.dart).
+  // One of the processes its modules run in (app packages/wapp_host).
   if (argv.length == 1 && argv.first == 'module-host') return moduleChildMain();
   // Names whatever holds this isolate for a quarter of a second
   // (performance.md 8.29); the line goes to the journal with the rest.
@@ -383,6 +383,8 @@ Future<void> _run(
   // What went wrong before, said at every start: somebody reads this log when
   // something is odd, and the last run may not have been able to say it.
   Incidents.init(config.dataDir ?? home);
+  ModuleProcess.onIncident = Incidents.note;
+  ModuleProcess.onDoing = Standstill.doing;
   for (final i in Incidents.last(5)) {
     LogService.instance.add('incident before: ${i['t']} ${i['what']}; ${i['action']}'
         '${i['doing'] == null ? '' : ' (doing: ${i['doing']})'}');
