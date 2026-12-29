@@ -22,6 +22,7 @@ import 'package:reticulum/reticulum.dart' show NostrCrypto;
 import 'package:xprs_core/src/services/xprs/xprs_archive.dart';
 import 'package:xprs_core/src/services/xprs/xprs_canonical.dart';
 import 'package:xprs_core/src/services/xprs/xprs_directory.dart';
+import 'package:xprs_core/src/services/xprs/xprs_hosting.dart';
 import 'package:xprs_core/src/services/xprs/xprs_primary.dart';
 import 'package:xprs_core/src/services/xprs/xprs_triplicate.dart';
 import 'package:xprs_core/src/services/bridges/terminal/xprs_terminal.dart';
@@ -357,6 +358,8 @@ Future<void> _run(
     XprsDirectoryAnnouncer.every = const Duration(seconds: 30);
     XprsDirectoryAnnouncer.heartbeat = const Duration(minutes: 1);
     XprsTriplicate.compareEvery = const Duration(minutes: 2);
+    XprsHosting.againAfter = const Duration(minutes: 1);
+    XprsHosting.sayAfter = const Duration(seconds: 10);
     XprsTriplicate.tryAgain = const Duration(minutes: 1);
     XprsTriplicate.handAfter = const Duration(seconds: 3);
   }
