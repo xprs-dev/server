@@ -31,6 +31,8 @@ const commands = <String, String>{
   'collection':
       'write or read a collection (a sealed .zx), signed as the station: collection help',
   'bot': 'the bots this station runs, with the service stopped: bot help',
+  'torrents':
+      'your own torrents on this machine, beside the station: list, get, keep, share (help shows the commands)',
   'wapps': 'the wapps of the terminal: wapps load NAME or FILE.wapp, wapps unload NAME',
 };
 
@@ -253,6 +255,10 @@ Invocation parseInvocation(List<String> argv) {
   final command = r.rest.isEmpty ? 'run' : r.rest.first;
   if (!commands.containsKey(command)) {
     throw ConfigException("unknown command '$command' (try --help)");
+  }
+  // It has words of its own, so it is understood before all of this.
+  if (command == 'torrents') {
+    throw ConfigException('torrents comes first: xprs-server torrents');
   }
   final takesOne = _withArgument.contains(command);
   final takesMany = _withArguments.contains(command);

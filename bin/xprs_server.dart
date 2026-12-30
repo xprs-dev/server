@@ -58,6 +58,7 @@ import 'package:xprs_core/src/services/xprs/xprs_bot_archive.dart';
 import 'package:xprs_server/autostart/autostart.dart';
 import 'package:xprs_server/cli/cli.dart';
 import 'package:xprs_server/cli/collection_cli.dart';
+import 'package:xprs_server/cli/torrents_cli.dart';
 import 'package:xprs_server/config/server_config.dart';
 import 'package:xprs_server/host/file_key_value_store.dart';
 import 'package:xprs_server/http/portal_site.dart';
@@ -87,6 +88,8 @@ const _childMark = 'XPRS_SERVER_CHILD';
 Future<void> main(List<String> argv) async {
   // One of the processes its modules run in (app packages/wapp_host).
   if (argv.length == 1 && argv.first == 'module-host') return moduleChildMain();
+  // The torrents of whoever types it: nothing of the station is opened.
+  if (argv.isNotEmpty && argv.first == 'torrents') exit(await runTorrents(argv));
   // Names whatever holds this isolate for a quarter of a second
   // (performance.md 8.29); the line goes to the journal with the rest.
   final watch = StallWatch(
