@@ -76,9 +76,22 @@ jobs:
       - name: Get packages
         working-directory: src/xprs/server
         run: dart pub get
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the bots runtime (libwasm_run_dart.so, as the desktop app does)
+        working-directory: src/xprs/app/third_party/wasm_run/native
+        run: |
+          set -euo pipefail
+          CARGO_BUILD_JOBS=4 cargo build --release --locked --target-dir target/wasmtime
+          mkdir -p ../../../../../../out
+          lib="libwasm_run_dart-linux-${{ matrix.arch }}.so"
+          cp target/wasmtime/release/libwasm_run_dart.so "../../../../../../out/$lib"
+          cd ../../../../../../out
+          sha256sum "$lib" > "$lib.sha256"
       - name: Analyze and test
         working-directory: src/xprs/server
+        # The terminal wapps and the bots run on the runtime built above.
         run: |
+          export WASM_RUN_DART_DYNAMIC_LIBRARY="$(realpath ../../../out)/libwasm_run_dart-linux-${{ matrix.arch }}.so"
           dart analyze
           dart test
       - name: Build
@@ -104,21 +117,6 @@ jobs:
             echo "binary says $got, tag says $want" >&2
             exit 1
           fi
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build the bots runtime (libwasm_run_dart.so, as the desktop app does)
-        working-directory: src/xprs/app/third_party/wasm_run/native
-        run: |
-          set -euo pipefail
-          CARGO_BUILD_JOBS=4 cargo build --release --locked --target-dir target/wasmtime
-          lib="libwasm_run_dart-linux-${{ matrix.arch }}.so"
-          cp target/wasmtime/release/libwasm_run_dart.so "../../../../../../out/$lib"
-          cd ../../../../../../out
-          sha256sum "$lib" > "$lib.sha256"
-      - name: Run the bot test on the runtime just built
-        working-directory: src/xprs/server
-        run: |
-          WASM_RUN_DART_DYNAMIC_LIBRARY="$PWD/../../../out/libwasm_run_dart-linux-${{ matrix.arch }}.so" \
-            dart test test/bot_host_test.dart
       - uses: actions/upload-artifact@v4
         with:
           name: xprs-server-linux-${{ matrix.arch }}
