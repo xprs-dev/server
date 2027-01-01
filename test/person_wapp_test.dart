@@ -1557,7 +1557,7 @@ void main() {
           );
     expect(await a.type('ls'), contains('torrents'));
     var s = await a.type('cd torrents');
-    expect(s, contains('xprs torrents'));
+    expect(s, contains('Downloads require'));
     s = await a.type('cd $address');
     await soon(() => a.seenAll.contains('Route.txt'), 'the list');
     expect(a.seenAll, contains('Boats/'));
