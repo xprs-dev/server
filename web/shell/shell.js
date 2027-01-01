@@ -1004,7 +1004,8 @@
       step('proof');
       CALL = w.call; gw = g; nick = w.v.nick || '';
       memoSet({ gw: g, home: CALL });
-      if (window.XPRS_REMOTE) { window.XPRS_REMOTE.station = CALL; window.XPRS_REMOTE.gateway = g; }
+      // XPRS_REMOTE reads CALL and gw live. Writing them there threw, and a
+      // return visit dropped every link it had just proved (2027-01-02).
     }).catch(function (e) {
       say(e.message || String(e), true, true);
       return onceHome(i + 1);
@@ -1027,7 +1028,10 @@
         return linkNamed(c, gw).then(go);
       });
     }
-    var p = proven.then(function () { return lines[c] || null; }).then(one, one);
+    // The call before this one, read now: read later it is this call itself,
+    // which then waited for its own answer for ever (until 2027-01-02).
+    var before = lines[c] || null;
+    var p = proven.then(function () { return before; }).then(one, one);
     lines[c] = p.then(function () {}, function () {});
     return p.then(function (r) {
       var text = '', json = null;
