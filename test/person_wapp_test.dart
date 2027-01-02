@@ -11,6 +11,7 @@ import 'package:archive/archive.dart';
 import 'package:hex/hex.dart';
 import 'package:reticulum/reticulum.dart';
 import 'package:test/test.dart';
+import 'package:xprs_core/src/services/events/wapp_event_broker.dart';
 import 'package:xprs_core/src/services/collections/collection_ref.dart';
 import 'package:xprs_core/src/services/people/xprs_notices.dart';
 import 'package:xprs_core/src/services/people/xprs_persons.dart';
@@ -193,6 +194,8 @@ void main() {
     await a.type('cd chat/global');
     expect(a.home.sh.path, '/chat/global');
     await b.type('cd chat/global');
+    // With `chat.more` a Chat wakes itself; the Chat of somebody else never.
+    expect(WappEventBroker.instance.hasSubscriber('chat.more'), isFalse);
     b.seen;
     final said = await a.type("it is 5 o'clock, \"isn't\" it?");
     expect(said, contains("it is 5 o'clock, \"isn't\" it?"));

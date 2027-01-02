@@ -325,6 +325,8 @@ class PersonWapp implements TextWapp {
       _started = true;
       if (_topics.contains('xprs.message')) await who.readMail(who: this, while_: () => !_closed);
       await _link.settled(); // their mail is in it before they look
+      // So is what it reads in several pieces, waking itself for the next.
+      await _ownDone?.future.timeout(const Duration(seconds: 5), onTimeout: () {});
     } catch (_) {
       _leave();
       rethrow;
@@ -452,8 +454,36 @@ class PersonWapp implements TextWapp {
   static const _words = {'xprs.message', 'xprs.reaction', 'xprs.status', 'core.email'};
   final Set<String> _topics = {};
 
+  /// A topic of the wapp itself, with which it wakes itself to go on with a
+  /// long job in a turn of its own (`chat.more`). It reaches this wapp of this
+  /// person only, never the same wapp of another visitor.
+  static bool _isOwnTopic(String t) =>
+      t.isNotEmpty && !t.startsWith('core.') && !t.startsWith('xprs.') && !t.startsWith('system.');
+  final Set<String> _ownTopics = {};
+
+  /// Its own events not worked off yet, and who waits for the last of them.
+  int _ownWork = 0;
+  Completer<void>? _ownDone;
+
+  void _ownEvent(String topic, String data) {
+    _ownWork++;
+    _ownDone ??= Completer<void>();
+    void done() {
+      if (--_ownWork > 0) return;
+      _ownDone?.complete();
+      _ownDone = null;
+    }
+
+    // After this call has been answered, as an event of its own.
+    Timer.run(() {
+      if (_closed) return done();
+      _link.event(topic, data);
+      _link.settled().then((_) => done(), onError: (_) => done());
+    });
+  }
+
   static const Map<String, Shape> _calls = {
-    'event_subscribe': 's>i', 'event_unsubscribe': 's>i',
+    'event_subscribe': 's>i', 'event_unsubscribe': 's>i', 'event_publish': 'ss>i',
     'ui_attached': '>i', 'identity': 't>i', 'xprs_kind': 'so>i',
     'xprs_post': 'sz>i', 'xprs_history': 'so>i', 'xprs_groups': 'o>i',
     'xprs_group_roster': 'so>i', 'xprs_group_moderation': 'so>i',
@@ -504,6 +534,11 @@ class PersonWapp implements TextWapp {
     Answer json(Object? v) => Answer.text(jsonEncode(v));
     switch (call) {
       case 'event_subscribe':
+        if (_isOwnTopic('${a[0]}')) {
+          // A handful is what a wapp needs; the set is a visitor's to fill.
+          if (_ownTopics.length < 16) _ownTopics.add('${a[0]}');
+          return const Answer(0);
+        }
         if (_words.contains(a[0]) && _topics.add('${a[0]}') && _started && a[0] == 'xprs.message') {
           // Asked for while they use it (a post office in a game): the letters
           // held here come now, and `core.mail` says that they were all.
@@ -515,7 +550,13 @@ class PersonWapp implements TextWapp {
             _news.contains(a[0]) ? WappEventBroker.instance.subscribe(_id, '${a[0]}') : 0);
       case 'event_unsubscribe':
         _topics.remove('${a[0]}');
+        if (_ownTopics.remove('${a[0]}')) return const Answer(0);
         return Answer(WappEventBroker.instance.unsubscribe(_id, '${a[0]}'));
+      case 'event_publish':
+        final topic = '${a[0]}', data = '${a[1]}';
+        if (!_ownTopics.contains(topic)) return const Answer(0);
+        _ownEvent(topic, data);
+        return const Answer(1);
       case 'identity':
         return Answer.text(who.call);
       // A key every visitor of this wapp shares: read (0) or kept (1).
